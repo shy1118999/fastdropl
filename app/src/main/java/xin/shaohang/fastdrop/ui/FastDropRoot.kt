@@ -7,8 +7,12 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,19 +26,24 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.QrCodeScanner
-import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -55,11 +64,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
@@ -75,6 +88,7 @@ import xin.shaohang.fastdrop.data.HistoryDirection
 import xin.shaohang.fastdrop.data.HistoryRecord
 import xin.shaohang.fastdrop.data.HistoryStatus
 import xin.shaohang.fastdrop.net.NearbyDevice
+import xin.shaohang.fastdrop.net.NearbySource
 import xin.shaohang.fastdrop.net.RadioHelper
 import xin.shaohang.fastdrop.permission.AppPermissions
 import xin.shaohang.fastdrop.session.AppScreen
@@ -95,8 +109,9 @@ fun FastDropRoot(coordinator: TransferCoordinator) {
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { result ->
-        val granted = result.values.all { it }
-        coordinator.onPermissionsResult(granted)
+        val denied = result.filterValues { !it }.keys.toList()
+        val granted = denied.isEmpty()
+        coordinator.onPermissionsResult(granted, denied)
         pendingRole = null
     }
 
@@ -110,6 +125,22 @@ fun FastDropRoot(coordinator: TransferCoordinator) {
         ActivityResultContracts.StartActivityForResult(),
     ) {
         coordinator.onRadioSettingsReturned()
+    }
+
+    val appSettingsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        val role = state.role ?: pendingRole
+        val perms = if (role == TransferRole.RECEIVE) {
+            AppPermissions.receivePermissions()
+        } else {
+            AppPermissions.sendPermissions()
+        }
+        if (AppPermissions.hasAll(context, perms)) {
+            coordinator.onPermissionsResult(true)
+        } else {
+            coordinator.onPermissionsResult(false, AppPermissions.missing(context, perms))
+        }
     }
 
     val picker = rememberLauncherForActivityResult(
@@ -170,6 +201,9 @@ fun FastDropRoot(coordinator: TransferCoordinator) {
             onEnableBluetooth = {
                 bluetoothEnableLauncher.launch(RadioHelper.bluetoothEnableIntent())
             },
+            onOpenAppSettings = {
+                appSettingsLauncher.launch(AppPermissions.appDetailsSettingsIntent(context))
+            },
             onRequestPermissions = {
                 val role = state.role ?: pendingRole
                 val perms = if (role == TransferRole.RECEIVE) {
@@ -199,84 +233,136 @@ private fun HomeScreen(
 ) {
     var editing by remember { mutableStateOf(false) }
     var draft by remember(displayName) { mutableStateOf(displayName) }
+    val gradient = Brush.verticalGradient(
+        listOf(
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+            MaterialTheme.colorScheme.background,
+            MaterialTheme.colorScheme.background,
+        ),
+    )
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .padding(horizontal = 24.dp, vertical = 36.dp),
+            .background(gradient)
+            .padding(horizontal = 24.dp, vertical = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(12.dp))
+        Image(
+            painter = painterResource(R.drawable.ic_launcher_legacy),
+            contentDescription = stringResource(R.string.app_name),
+            modifier = Modifier
+                .size(88.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(22.dp)),
+        )
+        Spacer(Modifier.height(16.dp))
         Text(
             text = stringResource(R.string.app_name),
             style = MaterialTheme.typography.headlineLarge,
             fontWeight = FontWeight.Bold,
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
         Text(
             text = stringResource(R.string.home_subtitle),
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 8.dp),
         )
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(18.dp))
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(16.dp))
+                .background(MaterialTheme.colorScheme.surface)
+                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f), RoundedCornerShape(16.dp))
                 .clickable {
                     draft = displayName
                     editing = true
                 }
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
         ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    displayName.take(1).ifBlank { "快" },
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+            }
+            Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     stringResource(R.string.display_name_label),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Text(displayName, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+                Text(
+                    displayName,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 18.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-            Icon(Icons.Default.Edit, contentDescription = stringResource(R.string.display_name_edit))
+            Icon(
+                Icons.Default.Edit,
+                contentDescription = stringResource(R.string.display_name_edit),
+                tint = MaterialTheme.colorScheme.primary,
+            )
         }
-        if (vpnActive) {
-            Spacer(Modifier.height(20.dp))
-            VpnBanner()
+        AnimatedVisibility(visible = vpnActive, enter = fadeIn(), exit = fadeOut()) {
+            Column {
+                Spacer(Modifier.height(16.dp))
+                VpnBanner()
+            }
         }
         Spacer(Modifier.weight(1f))
         Button(
             onClick = onSend,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(72.dp),
-            shape = RoundedCornerShape(20.dp),
+                .height(64.dp),
+            shape = RoundedCornerShape(18.dp),
         ) {
             Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null)
             Spacer(Modifier.width(12.dp))
-            Text(stringResource(R.string.action_send), fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+            Text(stringResource(R.string.action_send), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(12.dp))
         FilledTonalButton(
             onClick = onReceive,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(72.dp),
-            shape = RoundedCornerShape(20.dp),
+                .height(64.dp),
+            shape = RoundedCornerShape(18.dp),
         ) {
             Icon(Icons.Default.QrCodeScanner, contentDescription = null)
             Spacer(Modifier.width(12.dp))
-            Text(stringResource(R.string.action_receive), fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+            Text(stringResource(R.string.action_receive), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
         }
-        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.height(8.dp))
+        Text(
+            stringResource(R.string.home_tip),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.weight(0.55f))
         TextButton(onClick = onHistory) {
             Icon(Icons.Default.History, contentDescription = null)
             Spacer(Modifier.width(8.dp))
             Text(stringResource(R.string.action_history), fontSize = 16.sp)
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(8.dp))
     }
 
     if (editing) {
@@ -336,13 +422,33 @@ private fun HistoryScreen(
         },
     ) { padding ->
         if (records.isEmpty()) {
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(padding),
-                contentAlignment = Alignment.Center,
+                    .padding(padding)
+                    .padding(32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
             ) {
-                Text(stringResource(R.string.history_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(
+                    Icons.Default.History,
+                    contentDescription = null,
+                    modifier = Modifier.size(48.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                )
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    stringResource(R.string.history_empty),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    stringResource(R.string.history_empty_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                    textAlign = TextAlign.Center,
+                )
             }
         } else {
             Column(
@@ -359,9 +465,10 @@ private fun HistoryScreen(
                             .fillMaxWidth()
                             .clickable { onOpen(record) },
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                        shape = RoundedCornerShape(14.dp),
                     ) {
                         Column(Modifier.padding(16.dp)) {
-                            Text(record.fileName, fontWeight = FontWeight.SemiBold)
+                            Text(record.fileName, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Spacer(Modifier.height(4.dp))
                             Text(
                                 text = buildString {
@@ -400,6 +507,7 @@ private fun SessionScreen(
     onSwitchHotspot: () -> Unit,
     onOpenWifiPanel: () -> Unit,
     onEnableBluetooth: () -> Unit,
+    onOpenAppSettings: () -> Unit,
     onRequestPermissions: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -411,7 +519,11 @@ private fun SessionScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
-            text = if (state.role == TransferRole.SEND) stringResource(R.string.action_send) else stringResource(R.string.action_receive),
+            text = if (state.role == TransferRole.SEND) {
+                stringResource(R.string.action_send)
+            } else {
+                stringResource(R.string.action_receive)
+            },
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
         )
@@ -438,19 +550,25 @@ private fun SessionScreen(
                     needsWifiPanel = state.needsWifiPanel,
                     needsBluetoothEnable = state.needsBluetoothEnable,
                     radioHint = state.radioHint,
+                    permissionDenied = state.permissionDenied,
+                    permissionDeniedHint = state.permissionDeniedHint,
                     locationNeeded = AppPermissions.needsLocationService(context),
                     onGrant = onRequestPermissions,
                     onOpenWifi = onOpenWifiPanel,
                     onEnableBluetooth = onEnableBluetooth,
+                    onOpenAppSettings = onOpenAppSettings,
                     onOpenLocation = {
                         context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
                     },
                 )
             }
             TransferPhase.PICKING_FILES -> {
+                Spacer(Modifier.height(32.dp))
+                CircularProgressIndicator()
+                Spacer(Modifier.height(16.dp))
                 Text(stringResource(R.string.send_pick_title), style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(8.dp))
-                Text(stringResource(R.string.send_pick_hint), textAlign = TextAlign.Center)
+                Text(stringResource(R.string.send_pick_hint), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             TransferPhase.SCANNING -> {
                 Text(stringResource(R.string.nearby_title), style = MaterialTheme.typography.titleMedium)
@@ -459,30 +577,23 @@ private fun SessionScreen(
                     stringResource(R.string.nearby_hint),
                     textAlign = TextAlign.Center,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
                 )
                 if (state.needsWifiPanel || !state.wifiEnabled) {
                     Spacer(Modifier.height(8.dp))
-                    Text(
-                        state.radioHint ?: stringResource(R.string.wifi_off_body),
-                        color = MaterialTheme.colorScheme.error,
-                        textAlign = TextAlign.Center,
+                    RadioActionCard(
+                        text = state.radioHint ?: stringResource(R.string.wifi_off_body),
+                        action = stringResource(R.string.open_wifi_settings),
+                        onClick = onOpenWifiPanel,
                     )
-                    Spacer(Modifier.height(6.dp))
-                    OutlinedButton(onClick = onOpenWifiPanel, modifier = Modifier.fillMaxWidth()) {
-                        Text(stringResource(R.string.open_wifi_settings))
-                    }
                 }
                 if (state.needsBluetoothEnable || !state.bluetoothEnabled) {
                     Spacer(Modifier.height(8.dp))
-                    Text(
-                        stringResource(R.string.bluetooth_off_body),
-                        color = MaterialTheme.colorScheme.error,
-                        textAlign = TextAlign.Center,
+                    RadioActionCard(
+                        text = stringResource(R.string.bluetooth_off_body),
+                        action = stringResource(R.string.open_bluetooth_enable),
+                        onClick = onEnableBluetooth,
                     )
-                    Spacer(Modifier.height(6.dp))
-                    OutlinedButton(onClick = onEnableBluetooth, modifier = Modifier.fillMaxWidth()) {
-                        Text(stringResource(R.string.open_bluetooth_enable))
-                    }
                 }
                 if (state.errorText != null) {
                     Spacer(Modifier.height(8.dp))
@@ -497,7 +608,7 @@ private fun SessionScreen(
                     onSelect = onNearby,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(140.dp),
+                        .height(168.dp),
                 )
                 Spacer(Modifier.height(12.dp))
                 Text(stringResource(R.string.receive_scan_title), style = MaterialTheme.typography.titleSmall)
@@ -506,7 +617,8 @@ private fun SessionScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                        .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp)),
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
                 ) {
                     QrScanner(onQr = onQr)
                 }
@@ -540,7 +652,7 @@ private fun SessionScreen(
                         bitmap = bmp.asImageBitmap(),
                         contentDescription = "传输二维码",
                         modifier = Modifier
-                            .size(240.dp)
+                            .size(232.dp)
                             .background(androidx.compose.ui.graphics.Color.White, RoundedCornerShape(12.dp))
                             .padding(12.dp),
                     )
@@ -561,7 +673,9 @@ private fun SessionScreen(
                 }
             }
             TransferPhase.PREPARING_LINK, TransferPhase.CONNECTING, TransferPhase.HANDSHAKING -> {
-                Spacer(Modifier.height(48.dp))
+                Spacer(Modifier.height(40.dp))
+                CircularProgressIndicator()
+                Spacer(Modifier.height(16.dp))
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(16.dp))
                 Text(state.statusText, textAlign = TextAlign.Center)
@@ -575,7 +689,7 @@ private fun SessionScreen(
             }
             TransferPhase.TRANSFERRING -> {
                 val progress = state.progress
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(20.dp))
                 Text(state.statusText, textAlign = TextAlign.Center, fontWeight = FontWeight.Medium)
                 Spacer(Modifier.height(16.dp))
                 val fraction = if (progress != null && progress.totalSize > 0) {
@@ -583,10 +697,17 @@ private fun SessionScreen(
                 } else {
                     0f
                 }
-                LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(12.dp))
+                LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth().height(10.dp))
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "${(fraction * 100).toInt()}%",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 28.sp,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(Modifier.height(8.dp))
                 if (progress != null) {
-                    Text("${progress.fileIndex + 1} / ${progress.fileCount}  ${progress.fileName}")
+                    Text("${progress.fileIndex + 1} / ${progress.fileCount}  ${progress.fileName}", textAlign = TextAlign.Center)
                     Text("${formatBytes(progress.totalBytes)} / ${formatBytes(progress.totalSize)}")
                     Text(formatSpeed(progress.bytesPerSecond), fontWeight = FontWeight.SemiBold, fontSize = 20.sp)
                 }
@@ -599,9 +720,20 @@ private fun SessionScreen(
                 )
             }
             TransferPhase.SUCCESS -> {
-                Spacer(Modifier.height(32.dp))
+                Spacer(Modifier.height(28.dp))
+                Icon(
+                    Icons.Default.CheckCircle,
+                    contentDescription = null,
+                    modifier = Modifier.size(56.dp),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(Modifier.height(12.dp))
                 Text(
-                    if (state.role == TransferRole.SEND) stringResource(R.string.success_send) else stringResource(R.string.success_receive),
+                    if (state.role == TransferRole.SEND) {
+                        stringResource(R.string.success_send)
+                    } else {
+                        stringResource(R.string.success_receive)
+                    },
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                 )
@@ -611,7 +743,11 @@ private fun SessionScreen(
             TransferPhase.FAILED, TransferPhase.CANCELLED -> {
                 Spacer(Modifier.height(24.dp))
                 Text(
-                    if (state.phase == TransferPhase.CANCELLED) stringResource(R.string.cancelled_title) else stringResource(R.string.failed_title),
+                    if (state.phase == TransferPhase.CANCELLED) {
+                        stringResource(R.string.cancelled_title)
+                    } else {
+                        stringResource(R.string.failed_title)
+                    },
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                 )
@@ -665,34 +801,81 @@ private fun NearbyList(
 ) {
     Column(
         modifier = modifier
-            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
             .padding(10.dp)
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (devices.isEmpty()) {
-            Text(
-                stringResource(R.string.nearby_empty),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyMedium,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(8.dp),
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    stringResource(R.string.nearby_empty),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
         } else {
             devices.forEach { device ->
-                Column(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surface)
                         .clickable { onSelect(device) }
-                        .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(10.dp))
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(device.displayName, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        device.subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Icon(
+                        imageVector = when (device.source) {
+                            NearbySource.LAN_NSD -> Icons.Default.Wifi
+                            NearbySource.BLUETOOTH_LE -> Icons.Default.Bluetooth
+                            NearbySource.WIFI_DIRECT -> Icons.Default.Wifi
+                        },
+                        contentDescription = null,
+                        tint = when {
+                            device.source == NearbySource.BLUETOOTH_LE && device.hasSession ->
+                                MaterialTheme.colorScheme.secondary
+                            device.source == NearbySource.LAN_NSD ->
+                                MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                     )
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(device.displayName, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            device.subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun RadioActionCard(text: String, action: String, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f))
+            .padding(12.dp),
+    ) {
+        Text(text, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+            Text(action)
         }
     }
 }
@@ -705,14 +888,28 @@ private fun PermissionPane(
     needsWifiPanel: Boolean,
     needsBluetoothEnable: Boolean,
     radioHint: String?,
+    permissionDenied: Boolean,
+    permissionDeniedHint: String?,
     locationNeeded: Boolean,
     onGrant: () -> Unit,
     onOpenWifi: () -> Unit,
     onEnableBluetooth: () -> Unit,
+    onOpenAppSettings: () -> Unit,
     onOpenLocation: () -> Unit,
 ) {
-    Column(horizontalAlignment = Alignment.Start, modifier = Modifier.fillMaxWidth()) {
+    Column(
+        horizontalAlignment = Alignment.Start,
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState()),
+    ) {
         Text(stringResource(R.string.permission_title), style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            stringResource(R.string.permission_trust),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         Spacer(Modifier.height(12.dp))
         if (role == TransferRole.RECEIVE) {
             Text("• ${stringResource(R.string.permission_camera)}")
@@ -728,6 +925,17 @@ private fun PermissionPane(
             Text("• ${stringResource(R.string.permission_storage)}")
         }
         Spacer(Modifier.height(16.dp))
+        if (permissionDenied) {
+            Text(
+                permissionDeniedHint ?: stringResource(R.string.permission_denied_body),
+                color = MaterialTheme.colorScheme.error,
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = onOpenAppSettings, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.open_app_settings))
+            }
+            Spacer(Modifier.height(8.dp))
+        }
         if (needsWifiPanel || !wifiEnabled) {
             Text(
                 radioHint ?: stringResource(R.string.wifi_off_body),
@@ -756,7 +964,13 @@ private fun PermissionPane(
             Spacer(Modifier.height(8.dp))
         }
         Button(onClick = onGrant, modifier = Modifier.fillMaxWidth().height(52.dp)) {
-            Text(stringResource(R.string.action_grant))
+            Text(
+                if (permissionDenied) {
+                    stringResource(R.string.action_grant_retry)
+                } else {
+                    stringResource(R.string.action_grant)
+                },
+            )
         }
     }
 }
@@ -766,6 +980,7 @@ private fun VpnBanner() {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
         modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
     ) {
         Column(Modifier.padding(12.dp)) {
             Text(stringResource(R.string.vpn_banner_title), fontWeight = FontWeight.SemiBold)

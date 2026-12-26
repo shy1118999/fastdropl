@@ -291,13 +291,26 @@ class TransferCoordinator(
         )
     }
 
-    fun onPermissionsResult(granted: Boolean) {
+    fun onPermissionsResult(granted: Boolean, denied: List<String> = emptyList()) {
         if (!granted) {
             machine.dispatch(TransferEvent.PERMISSIONS_DENIED)
-            fail("未授予必要权限，无法开始传输。附近发现需要蓝牙与附近 Wi-Fi 设备权限。")
+            val hint = xin.shaohang.fastdrop.permission.AppPermissions.denialMessage(denied)
+            _ui.update {
+                it.copy(
+                    phase = TransferPhase.PERMISSIONS,
+                    statusText = "需要权限才能继续",
+                    permissionDenied = true,
+                    permissionDeniedHint = hint,
+                    errorText = hint,
+                    keepScreenOn = true,
+                )
+            }
             return
         }
         machine.dispatch(TransferEvent.PERMISSIONS_GRANTED)
+        _ui.update {
+            it.copy(permissionDenied = false, permissionDeniedHint = null, errorText = null)
+        }
         val role = machine.state.role
         if (role == TransferRole.SEND) {
             val wifi = prepareWifiForTransfer(PendingRadioAction.CONTINUE_SEND)

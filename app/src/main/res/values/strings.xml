@@ -2,6 +2,7 @@
 <resources>
     <string name="app_name">面对面快传</string>
     <string name="home_subtitle">同一局域网可直连；跨网络可用蓝牙自动发现后走临时 Wi-Fi。二维码仍可作为备用</string>
+    <string name="home_tip">开源本地直传 · 无需账号与云端</string>
     <string name="action_send">发送文件</string>
     <string name="action_receive">接收文件</string>
     <string name="action_history">传输记录</string>
@@ -11,7 +12,12 @@
     <string name="action_back">返回</string>
     <string name="action_open">打开</string>
     <string name="action_grant">授予权限</string>
+    <string name="action_grant_retry">再次授予权限</string>
     <string name="action_save">保存</string>
+    <string name="open_app_settings">打开应用设置</string>
+    <string name="permission_trust">本应用开源、无账号无云端。下列权限仅用于当面直传与附近发现，不会用于追踪。</string>
+    <string name="permission_denied_body">部分权限被拒绝。可再次点下方按钮申请；若系统不再弹窗，请到应用设置中手动开启。</string>
+    <string name="history_empty_hint">完成一次发送或接收后，记录会出现在这里</string>
     <string name="display_name_label">本机显示名</string>
     <string name="display_name_edit">修改显示名</string>
     <string name="display_name_hint">首次启动会随机生成中文昵称（类似 LocalSend），可自定义。对方附近列表与会话中会看到此名称。</string>

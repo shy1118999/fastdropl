@@ -46,4 +46,7 @@ data class SessionUiState(
     val radioHint: String? = null,
     val pendingRadioAction: PendingRadioAction = PendingRadioAction.NONE,
     val peerDisplayName: String? = null,
+    /** True after a runtime permission denial; UI should offer retry / app settings. */
+    val permissionDenied: Boolean = false,
+    val permissionDeniedHint: String? = null,
 )
