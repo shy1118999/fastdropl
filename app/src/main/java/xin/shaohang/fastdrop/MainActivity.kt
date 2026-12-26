@@ -39,8 +39,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        val coordinator = (application as FastDropApp).coordinator
-        coordinator.refreshVpn()
-        coordinator.onRadioSettingsReturned()
+        try {
+            val coordinator = (application as FastDropApp).coordinator
+            coordinator.refreshVpn()
+            coordinator.onRadioSettingsReturned()
+        } catch (_: Exception) {
+            // Radio probes must never take down the activity after returning from settings.
+        }
     }
 }

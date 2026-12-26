@@ -101,7 +101,7 @@ class BleNearby(
     ) {
         stopAdvertise()
         val bt = adapter
-        if (bt == null || !bt.isEnabled) {
+        if (bt == null || !safeBluetoothEnabled(bt)) {
             onError("蓝牙未开启，无法广播本机")
             return
         }
@@ -278,7 +278,7 @@ class BleNearby(
         found.clear()
         nameFetchInFlight.clear()
         val bt = adapter
-        if (bt == null || !bt.isEnabled) {
+        if (bt == null || !safeBluetoothEnabled(bt)) {
             onDevices(emptyList())
             return
         }
@@ -573,7 +573,7 @@ class BleNearby(
         driverFactory: (BluetoothGatt?, () -> Unit, AtomicReference<String?>) -> SessionDriver,
     ) {
         val bt = adapter ?: throw IllegalStateException("蓝牙不可用")
-        if (!bt.isEnabled) throw IllegalStateException("请先打开蓝牙")
+        if (!safeBluetoothEnabled(bt)) throw IllegalStateException("请先打开蓝牙")
         val device = try {
             bt.getRemoteDevice(bleAddress)
         } catch (_: Exception) {
@@ -698,5 +698,16 @@ class BleNearby(
         private const val CONTROL_NEED_HOTSPOT: Byte = 1
         /** Stay within BLE scan-response budget after UUID overhead. */
         const val MAX_ADV_NAME_BYTES = 18
+
+        /** Android 12+ may throw if BLUETOOTH_CONNECT is not granted yet. */
+        private fun safeBluetoothEnabled(adapter: BluetoothAdapter): Boolean {
+            return try {
+                adapter.isEnabled
+            } catch (_: SecurityException) {
+                false
+            } catch (_: Exception) {
+                false
+            }
+        }
     }
 }

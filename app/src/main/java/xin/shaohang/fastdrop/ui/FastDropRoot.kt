@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
@@ -87,6 +88,7 @@ import xin.shaohang.fastdrop.data.DisplayNameStore
 import xin.shaohang.fastdrop.data.HistoryDirection
 import xin.shaohang.fastdrop.data.HistoryRecord
 import xin.shaohang.fastdrop.data.HistoryStatus
+import xin.shaohang.fastdrop.data.ReceivedFolder
 import xin.shaohang.fastdrop.net.NearbyDevice
 import xin.shaohang.fastdrop.net.NearbySource
 import xin.shaohang.fastdrop.net.RadioHelper
@@ -182,11 +184,13 @@ fun FastDropRoot(coordinator: TransferCoordinator) {
                 coordinator.beginReceive()
             },
             onHistory = { coordinator.openHistory() },
+            onOpenReceivedFolder = { openReceivedFolder(context) },
         )
         AppScreen.HISTORY -> HistoryScreen(
             records = coordinator.history(),
             onBack = { coordinator.backHome() },
             onOpen = { record -> openHistoryRecord(context, record) },
+            onOpenReceivedFolder = { openReceivedFolder(context) },
         )
         AppScreen.SESSION -> SessionScreen(
             state = state,
@@ -204,6 +208,7 @@ fun FastDropRoot(coordinator: TransferCoordinator) {
             onOpenAppSettings = {
                 appSettingsLauncher.launch(AppPermissions.appDetailsSettingsIntent(context))
             },
+            onOpenReceivedFolder = { openReceivedFolder(context) },
             onRequestPermissions = {
                 val role = state.role ?: pendingRole
                 val perms = if (role == TransferRole.RECEIVE) {
@@ -230,6 +235,7 @@ private fun HomeScreen(
     onSend: () -> Unit,
     onReceive: () -> Unit,
     onHistory: () -> Unit,
+    onOpenReceivedFolder: () -> Unit,
 ) {
     var editing by remember { mutableStateOf(false) }
     var draft by remember(displayName) { mutableStateOf(displayName) }
@@ -357,6 +363,11 @@ private fun HomeScreen(
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.weight(0.55f))
+        TextButton(onClick = onOpenReceivedFolder) {
+            Icon(Icons.Default.FolderOpen, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(R.string.action_open_received_folder), fontSize = 16.sp)
+        }
         TextButton(onClick = onHistory) {
             Icon(Icons.Default.History, contentDescription = null)
             Spacer(Modifier.width(8.dp))
@@ -408,6 +419,7 @@ private fun HistoryScreen(
     records: List<HistoryRecord>,
     onBack: () -> Unit,
     onOpen: (HistoryRecord) -> Unit,
+    onOpenReceivedFolder: () -> Unit,
 ) {
     Scaffold(
         topBar = {
@@ -416,6 +428,14 @@ private fun HistoryScreen(
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.action_back))
+                    }
+                },
+                actions = {
+                    IconButton(onClick = onOpenReceivedFolder) {
+                        Icon(
+                            Icons.Default.FolderOpen,
+                            contentDescription = stringResource(R.string.action_open_received_folder),
+                        )
                     }
                 },
             )
@@ -449,6 +469,12 @@ private fun HistoryScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                     textAlign = TextAlign.Center,
                 )
+                Spacer(Modifier.height(16.dp))
+                OutlinedButton(onClick = onOpenReceivedFolder) {
+                    Icon(Icons.Default.FolderOpen, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.action_open_received_folder))
+                }
             }
         } else {
             Column(
@@ -459,6 +485,19 @@ private fun HistoryScreen(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                Text(
+                    stringResource(R.string.received_folder_hint, ReceivedFolder.displayPath()),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedButton(
+                    onClick = onOpenReceivedFolder,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Default.FolderOpen, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.action_open_received_folder))
+                }
                 records.forEach { record ->
                     Card(
                         modifier = Modifier
@@ -508,6 +547,7 @@ private fun SessionScreen(
     onOpenWifiPanel: () -> Unit,
     onEnableBluetooth: () -> Unit,
     onOpenAppSettings: () -> Unit,
+    onOpenReceivedFolder: () -> Unit,
     onRequestPermissions: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -743,6 +783,24 @@ private fun SessionScreen(
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(state.statusText, textAlign = TextAlign.Center)
+                if (state.role == TransferRole.RECEIVE) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        stringResource(R.string.success_receive_folder_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    FilledTonalButton(
+                        onClick = onOpenReceivedFolder,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Default.FolderOpen, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.action_open_received_folder))
+                    }
+                }
             }
             TransferPhase.FAILED, TransferPhase.CANCELLED -> {
                 Spacer(Modifier.height(24.dp))
@@ -1025,6 +1083,18 @@ private fun statusLabel(status: HistoryStatus): String = when (status) {
 
 private fun formatTime(ms: Long): String {
     return SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).format(Date(ms))
+}
+
+private fun openReceivedFolder(context: android.content.Context) {
+    val result = try {
+        ReceivedFolder.openInFileManager(context)
+    } catch (_: Exception) {
+        ReceivedFolder.OpenResult(
+            opened = false,
+            message = "无法打开文件夹。请用系统文件应用进入：${ReceivedFolder.displayPath()}",
+        )
+    }
+    Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
 }
 
 private fun openHistoryRecord(context: android.content.Context, record: HistoryRecord) {

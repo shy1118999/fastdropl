@@ -6,17 +6,13 @@
     android:viewportHeight="108">
     <path
         android:fillColor="#FFFFFF"
-        android:fillType="evenOdd"
-        android:pathData="M26,30h14c3.3,0 6,2.7 6,6v36c0,3.3 -2.7,6 -6,6H26c-3.3,0 -6,-2.7 -6,-6V36c0,-3.3 2.7,-6 6,-6z
-            M54,54m-15,0a15,15 0,1 1,30 0a15,15 0,1 1,-30 0" />
+        android:pathData="M26,30h14c3.3,0 6,2.7 6,6v36c0,3.3 -2.7,6 -6,6H26c-3.3,0 -6,-2.7 -6,-6V36c0,-3.3 2.7,-6 6,-6z" />
     <path
         android:fillColor="#FFFFFF"
-        android:fillType="evenOdd"
-        android:pathData="M68,30h14c3.3,0 6,2.7 6,6v36c0,3.3 -2.7,6 -6,6H68c-3.3,0 -6,-2.7 -6,-6V36c0,-3.3 2.7,-6 6,-6z
-            M54,54m-15,0a15,15 0,1 1,30 0a15,15 0,1 1,-30 0" />
+        android:pathData="M68,30h14c3.3,0 6,2.7 6,6v36c0,3.3 -2.7,6 -6,6H68c-3.3,0 -6,-2.7 -6,-6V36c0,-3.3 2.7,-6 6,-6z" />
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M54,54m-13.5,0a13.5,13.5 0,1 1,27 0a13.5,13.5 0,1 1,-27 0" />
+        android:pathData="M40.5,54a13.5,13.5 0,1 1,27 0a13.5,13.5 0,1 1,-27 0" />
     <path
         android:fillColor="#000000"
         android:pathData="M45.5,49.2h9.2l-1.6,-2.4 6.4,4.2 -6.4,4.2 1.6,-2.4H45.5z" />
