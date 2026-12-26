@@ -25,7 +25,7 @@ data class HistoryRecord(
 )
 
 /** JSON file, newest first. Field names match 1.x so existing history survives the upgrade. */
-class HistoryStore(context: Context) {
+class HistoryStore(private val context: Context) {
     private val file = File(context.filesDir, "transfer_history.json")
     private val state = MutableStateFlow(load())
     val records: StateFlow<List<HistoryRecord>> = state
@@ -35,6 +35,21 @@ class HistoryStore(context: Context) {
         if (records.isEmpty()) return
         state.value = (records + state.value).take(500)
         save(state.value)
+    }
+
+    /** Forgets one record; the file itself stays. */
+    @Synchronized
+    fun remove(id: String) {
+        state.value = state.value.filterNot { it.id == id }
+        save(state.value)
+    }
+
+    /** Received files stay; the app's own copies of shared text go with their records. */
+    @Synchronized
+    fun clear() {
+        state.value = emptyList()
+        save(state.value)
+        sharedTextFolder(context).deleteRecursively()
     }
 
     private fun load(): List<HistoryRecord> = runCatching {

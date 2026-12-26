@@ -13,3 +13,10 @@ fun formatBytes(bytes: Long): String {
     }
     return String.format(Locale.ROOT, "%.1f %s", value, units[unit])
 }
+
+/** Names what a broken-off receive never got: [current] was on its way, [remaining] counts it. */
+fun unreceivedLabel(current: String?, remaining: Int): String = when {
+    current == null -> "$remaining 个文件"
+    remaining > 1 -> "$current 等 $remaining 个文件"
+    else -> current
+}

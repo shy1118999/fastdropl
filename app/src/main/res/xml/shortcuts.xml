@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Long-press entries on the launcher icon. Actions are handled by MainActivity. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:icon="@mipmap/ic_shortcut_send"
+        android:shortcutId="send"
+        android:shortcutShortLabel="@string/shortcut_send">
+        <intent
+            android:action="xin.shaohang.fastdrop.action.PICK_FILES"
+            android:targetClass="xin.shaohang.fastdrop.MainActivity"
+            android:targetPackage="xin.shaohang.fastdrop" />
+    </shortcut>
+    <shortcut
+        android:icon="@mipmap/ic_shortcut_receive"
+        android:shortcutId="receive"
+        android:shortcutShortLabel="@string/shortcut_receive">
+        <intent
+            android:action="xin.shaohang.fastdrop.action.RECEIVE"
+            android:targetClass="xin.shaohang.fastdrop.MainActivity"
+            android:targetPackage="xin.shaohang.fastdrop" />
+    </shortcut>
+</shortcuts>

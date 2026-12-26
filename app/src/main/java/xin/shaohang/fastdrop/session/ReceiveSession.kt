@@ -3,6 +3,7 @@ package xin.shaohang.fastdrop.session
 import android.Manifest
 import android.content.Context
 import android.os.Build
+import javax.net.SocketFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -18,12 +19,15 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import xin.shaohang.fastdrop.core.FileSink
 import xin.shaohang.fastdrop.core.Invite
 import xin.shaohang.fastdrop.core.Link
 import xin.shaohang.fastdrop.core.Offer
+import xin.shaohang.fastdrop.core.PeerCancelledException
 import xin.shaohang.fastdrop.core.Progress
 import xin.shaohang.fastdrop.core.ProgressThrottle
 import xin.shaohang.fastdrop.core.Transfer
+import xin.shaohang.fastdrop.core.unreceivedLabel
 import xin.shaohang.fastdrop.data.Direction
 import xin.shaohang.fastdrop.data.DownloadSink
 import xin.shaohang.fastdrop.data.HistoryRecord
@@ -42,7 +46,6 @@ import xin.shaohang.fastdrop.net.WifiJoin
 import xin.shaohang.fastdrop.net.blockingIo
 import xin.shaohang.fastdrop.net.browseBle
 import xin.shaohang.fastdrop.net.browseLan
-import javax.net.SocketFactory
 
 /** A sender in the nearby list, merged from mDNS and BLE by session id. */
 data class Sender(val sessionId: Int, val name: String, val lanInvite: Invite?, val bleAddress: String?)
@@ -255,30 +258,61 @@ class ReceiveSession(
     private suspend fun receive(link: Link, offer: Offer) {
         val peer = offer.senderName.take(40).ifBlank { "对方" }
         val sink = DownloadSink(context)
+        // Remembered so that a broken-off receive can name the file it was on.
+        var announced = 0
+        var current: String? = null
+        val tracked = FileSink { name, mime ->
+            announced++
+            current = name
+            sink.create(name, mime)
+        }
+        var outcome = Outcome.SUCCESS
         mutableState.value = ReceiveState.Receiving(peer, Progress(0, offer.count, "", 0, offer.totalBytes))
         val throttle = ProgressThrottle { mutableState.value = ReceiveState.Receiving(peer, it) }
         try {
             blockingIo(link) { cancelled ->
                 link.timeout(30_000)
-                Transfer.receive(link, offer, sink, cancelled, throttle::offer)
+                Transfer.receive(link, offer, tracked, cancelled, throttle::offer)
             }
             mutableState.value = ReceiveState.Done(peer, sink.saved.toList())
+        } catch (e: CancellationException) {
+            outcome = Outcome.CANCELLED
+            throw e
+        } catch (e: PeerCancelledException) {
+            outcome = Outcome.CANCELLED
+            throw e
+        } catch (e: Exception) {
+            outcome = Outcome.FAILED
+            throw e
         } finally {
             link.close()
             // Verified files stay on disk even if a later one failed.
-            history.add(
-                sink.saved.map {
-                    HistoryRecord(
-                        fileName = it.name,
-                        sizeBytes = it.size,
-                        direction = Direction.RECEIVED,
-                        status = Outcome.SUCCESS,
-                        uri = it.uri.toString(),
-                        mimeType = it.mime,
-                        peerName = peer,
-                    )
-                },
-            )
+            val saved = sink.saved.map {
+                HistoryRecord(
+                    fileName = it.name,
+                    sizeBytes = it.size,
+                    direction = Direction.RECEIVED,
+                    status = Outcome.SUCCESS,
+                    uri = it.uri.toString(),
+                    mimeType = it.mime,
+                    peerName = peer,
+                )
+            }
+            val remaining = offer.count - saved.size
+            val missed = if (outcome == Outcome.SUCCESS || remaining <= 0) {
+                null
+            } else {
+                HistoryRecord(
+                    fileName = unreceivedLabel(current.takeIf { announced > saved.size }, remaining),
+                    sizeBytes = (offer.totalBytes - saved.sumOf { it.sizeBytes }).coerceAtLeast(0),
+                    direction = Direction.RECEIVED,
+                    status = outcome,
+                    uri = null,
+                    mimeType = null,
+                    peerName = peer,
+                )
+            }
+            history.add(listOfNotNull(missed) + saved)
         }
     }
 }
