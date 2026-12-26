@@ -18,27 +18,39 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import xin.shaohang.fastdrop.data.PickedFile
+import xin.shaohang.fastdrop.data.saveSharedText
 import xin.shaohang.fastdrop.session.ReceiveSession
 import xin.shaohang.fastdrop.session.SendSession
 import xin.shaohang.fastdrop.session.SessionManager
 
-/** [shared] holds files handed over by another app's share sheet. */
 @Composable
-fun App(sessions: SessionManager, shared: List<Uri>, onSharedConsumed: () -> Unit) {
+fun App(sessions: SessionManager, request: Request?, onRequestConsumed: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val session by sessions.session.collectAsStateWithLifecycle()
     var showHistory by rememberSaveable { mutableStateOf(false) }
     val gate = rememberPermissionGate()
 
+    /** Replacing a session mid-transfer would lose it. */
+    fun busy(): Boolean {
+        val transferring = sessions.session.value?.transferring == true
+        if (transferring) context.toast("正在传输中，完成后再试")
+        return transferring
+    }
+
     fun send(uris: List<Uri>) {
-        if (sessions.session.value?.transferring == true) {
-            context.toast("正在传输中，完成后再分享")
-            return
-        }
+        if (busy()) return
         scope.launch {
             val files = withContext(Dispatchers.IO) { PickedFile.resolve(context.contentResolver, uris) }
             if (files.isEmpty()) context.toast("无法读取选中的文件") else sessions.send(files)
+        }
+    }
+
+    fun sendText(content: String) {
+        if (busy()) return
+        scope.launch {
+            val file = withContext(Dispatchers.IO) { runCatching { saveSharedText(context, content) }.getOrNull() }
+            if (file == null) context.toast("无法发送这段文字") else sessions.send(listOf(file))
         }
     }
 
@@ -52,11 +64,24 @@ fun App(sessions: SessionManager, shared: List<Uri>, onSharedConsumed: () -> Uni
         if (uris.isNotEmpty()) send(uris)
     }
 
-    LaunchedEffect(shared) {
-        if (shared.isNotEmpty()) {
-            val uris = shared
-            onSharedConsumed()
-            gate(Permissions.send()) { send(uris) }
+    fun pickFiles() = gate(Permissions.send()) { picker.launch(arrayOf("*/*")) }
+
+    fun receive() = gate(Permissions.receive()) { sessions.receive() }
+
+    LaunchedEffect(request) {
+        if (request == null) return@LaunchedEffect
+        onRequestConsumed()
+        when (request) {
+            is Request.Files -> gate(Permissions.send()) { send(request.uris) }
+            is Request.Text -> gate(Permissions.send()) { sendText(request.content) }
+            Request.PickFiles -> if (!busy()) {
+                showHistory = false
+                pickFiles()
+            }
+            Request.Receive -> if (!busy()) {
+                showHistory = false
+                receive()
+            }
         }
     }
 
@@ -72,8 +97,8 @@ fun App(sessions: SessionManager, shared: List<Uri>, onSharedConsumed: () -> Uni
         } else {
             HomeScreen(
                 displayName = sessions.displayName,
-                onSend = { gate(Permissions.send()) { picker.launch(arrayOf("*/*")) } },
-                onReceive = { gate(Permissions.receive()) { sessions.receive() } },
+                onSend = { pickFiles() },
+                onReceive = { receive() },
                 onHistory = { showHistory = true },
             )
         }

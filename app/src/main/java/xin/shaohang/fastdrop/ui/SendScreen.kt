@@ -51,6 +51,7 @@ fun SendScreen(session: SendSession, onClose: () -> Unit, onRetry: () -> Unit) {
                 ResultHeader(true, "已发送给 ${current.peer}")
                 Text(summary)
                 PrimaryButton("完成", onClose)
+                TextButton(onClick = onRetry) { Text("再发给别人") }
             }
             is SendState.Failed -> {
                 ResultHeader(false, "没有发送成功")

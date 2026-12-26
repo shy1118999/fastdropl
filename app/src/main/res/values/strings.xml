@@ -2,6 +2,8 @@
 <!-- Simplified Chinese only; screen text lives next to the composables. -->
 <resources>
     <string name="app_name">递一下</string>
+    <string name="shortcut_send">发送</string>
+    <string name="shortcut_receive">接收</string>
     <string name="notification_channel">文件传输</string>
     <string name="notification_cancel">取消</string>
 </resources>
