@@ -46,6 +46,7 @@ class HistoryStore(context: Context) {
                             status = HistoryStatus.valueOf(obj.optString("status", "SUCCESS")),
                             savedUri = obj.optString("savedUri").ifBlank { null },
                             mimeType = obj.optString("mimeType").ifBlank { null },
+                            peerName = obj.optString("peerName").ifBlank { null },
                         ),
                     )
                 }
@@ -68,6 +69,7 @@ class HistoryStore(context: Context) {
                     put("status", record.status.name)
                     put("savedUri", record.savedUri ?: "")
                     put("mimeType", record.mimeType ?: "")
+                    put("peerName", record.peerName ?: "")
                 },
             )
         }

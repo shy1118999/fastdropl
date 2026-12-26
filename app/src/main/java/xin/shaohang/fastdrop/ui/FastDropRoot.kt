@@ -2,7 +2,6 @@ package xin.shaohang.fastdrop.ui
 
 import android.content.Intent
 import android.net.Uri
-import android.net.wifi.WifiManager
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
@@ -14,6 +13,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,9 +26,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -40,6 +42,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -67,10 +70,12 @@ import xin.shaohang.fastdrop.core.TransferPhase
 import xin.shaohang.fastdrop.core.TransferRole
 import xin.shaohang.fastdrop.core.formatBytes
 import xin.shaohang.fastdrop.core.formatSpeed
+import xin.shaohang.fastdrop.data.DisplayNameStore
 import xin.shaohang.fastdrop.data.HistoryDirection
 import xin.shaohang.fastdrop.data.HistoryRecord
 import xin.shaohang.fastdrop.data.HistoryStatus
 import xin.shaohang.fastdrop.net.NearbyDevice
+import xin.shaohang.fastdrop.net.RadioHelper
 import xin.shaohang.fastdrop.permission.AppPermissions
 import xin.shaohang.fastdrop.session.AppScreen
 import xin.shaohang.fastdrop.session.SessionUiState
@@ -93,6 +98,18 @@ fun FastDropRoot(coordinator: TransferCoordinator) {
         val granted = result.values.all { it }
         coordinator.onPermissionsResult(granted)
         pendingRole = null
+    }
+
+    val wifiPanelLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        coordinator.onRadioSettingsReturned()
+    }
+
+    val bluetoothEnableLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        coordinator.onRadioSettingsReturned()
     }
 
     val picker = rememberLauncherForActivityResult(
@@ -123,6 +140,8 @@ fun FastDropRoot(coordinator: TransferCoordinator) {
     when (state.screen) {
         AppScreen.HOME -> HomeScreen(
             vpnActive = state.vpnActive,
+            displayName = state.displayName.ifBlank { coordinator.displayName() },
+            onSaveDisplayName = { coordinator.saveDisplayName(it) },
             onSend = {
                 pendingRole = TransferRole.SEND
                 coordinator.beginSend()
@@ -145,6 +164,12 @@ fun FastDropRoot(coordinator: TransferCoordinator) {
             onQr = { coordinator.onQrText(it) },
             onNearby = { coordinator.onNearbySelected(it) },
             onSwitchHotspot = { coordinator.switchToHotspotChannel() },
+            onOpenWifiPanel = {
+                wifiPanelLauncher.launch(RadioHelper.wifiSettingsIntent())
+            },
+            onEnableBluetooth = {
+                bluetoothEnableLauncher.launch(RadioHelper.bluetoothEnableIntent())
+            },
             onRequestPermissions = {
                 val role = state.role ?: pendingRole
                 val perms = if (role == TransferRole.RECEIVE) {
@@ -166,10 +191,15 @@ fun FastDropRoot(coordinator: TransferCoordinator) {
 @Composable
 private fun HomeScreen(
     vpnActive: Boolean,
+    displayName: String,
+    onSaveDisplayName: (String) -> Unit,
     onSend: () -> Unit,
     onReceive: () -> Unit,
     onHistory: () -> Unit,
 ) {
+    var editing by remember { mutableStateOf(false) }
+    var draft by remember(displayName) { mutableStateOf(displayName) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -190,6 +220,28 @@ private fun HomeScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
+        Spacer(Modifier.height(16.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(14.dp))
+                .clickable {
+                    draft = displayName
+                    editing = true
+                }
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    stringResource(R.string.display_name_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(displayName, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+            }
+            Icon(Icons.Default.Edit, contentDescription = stringResource(R.string.display_name_edit))
+        }
         if (vpnActive) {
             Spacer(Modifier.height(20.dp))
             VpnBanner()
@@ -225,6 +277,42 @@ private fun HomeScreen(
             Text(stringResource(R.string.action_history), fontSize = 16.sp)
         }
         Spacer(Modifier.height(12.dp))
+    }
+
+    if (editing) {
+        AlertDialog(
+            onDismissRequest = { editing = false },
+            title = { Text(stringResource(R.string.display_name_edit)) },
+            text = {
+                Column {
+                    Text(
+                        stringResource(R.string.display_name_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { draft = it.take(DisplayNameStore.MAX_LEN) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onSaveDisplayName(draft)
+                        editing = false
+                    },
+                ) { Text(stringResource(R.string.action_save)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { editing = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
     }
 }
 
@@ -276,7 +364,17 @@ private fun HistoryScreen(
                             Text(record.fileName, fontWeight = FontWeight.SemiBold)
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = "${directionLabel(record.direction)} · ${statusLabel(record.status)} · ${formatBytes(record.sizeBytes)}",
+                                text = buildString {
+                                    append(directionLabel(record.direction))
+                                    append(" · ")
+                                    append(statusLabel(record.status))
+                                    append(" · ")
+                                    append(formatBytes(record.sizeBytes))
+                                    record.peerName?.takeIf { it.isNotBlank() }?.let {
+                                        append(" · ")
+                                        append(it)
+                                    }
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                             Text(
@@ -300,10 +398,11 @@ private fun SessionScreen(
     onQr: (String) -> Unit,
     onNearby: (NearbyDevice) -> Unit,
     onSwitchHotspot: () -> Unit,
+    onOpenWifiPanel: () -> Unit,
+    onEnableBluetooth: () -> Unit,
     onRequestPermissions: () -> Unit,
 ) {
     val context = LocalContext.current
-    val wifiManager = remember { context.applicationContext.getSystemService(WifiManager::class.java) }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -316,6 +415,14 @@ private fun SessionScreen(
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
         )
+        if (state.displayName.isNotBlank()) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                stringResource(R.string.display_name_as, state.displayName),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         Spacer(Modifier.height(12.dp))
         if (state.vpnActive) {
             VpnBanner()
@@ -326,17 +433,15 @@ private fun SessionScreen(
             TransferPhase.PERMISSIONS -> {
                 PermissionPane(
                     role = state.role,
-                    wifiEnabled = wifiManager?.isWifiEnabled != false,
+                    wifiEnabled = state.wifiEnabled,
+                    bluetoothEnabled = state.bluetoothEnabled,
+                    needsWifiPanel = state.needsWifiPanel,
+                    needsBluetoothEnable = state.needsBluetoothEnable,
+                    radioHint = state.radioHint,
                     locationNeeded = AppPermissions.needsLocationService(context),
                     onGrant = onRequestPermissions,
-                    onOpenWifi = {
-                        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                            Intent(Settings.Panel.ACTION_WIFI)
-                        } else {
-                            Intent(Settings.ACTION_WIFI_SETTINGS)
-                        }
-                        context.startActivity(intent)
-                    },
+                    onOpenWifi = onOpenWifiPanel,
+                    onEnableBluetooth = onEnableBluetooth,
                     onOpenLocation = {
                         context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
                     },
@@ -355,9 +460,36 @@ private fun SessionScreen(
                     textAlign = TextAlign.Center,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (state.needsWifiPanel || !state.wifiEnabled) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        state.radioHint ?: stringResource(R.string.wifi_off_body),
+                        color = MaterialTheme.colorScheme.error,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedButton(onClick = onOpenWifiPanel, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.open_wifi_settings))
+                    }
+                }
+                if (state.needsBluetoothEnable || !state.bluetoothEnabled) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        stringResource(R.string.bluetooth_off_body),
+                        color = MaterialTheme.colorScheme.error,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedButton(onClick = onEnableBluetooth, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.open_bluetooth_enable))
+                    }
+                }
                 if (state.errorText != null) {
                     Spacer(Modifier.height(8.dp))
                     Text(state.errorText, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
+                } else if (state.radioHint != null && state.wifiEnabled && state.bluetoothEnabled) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(state.radioHint, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
                 }
                 Spacer(Modifier.height(10.dp))
                 NearbyList(
@@ -433,6 +565,13 @@ private fun SessionScreen(
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(16.dp))
                 Text(state.statusText, textAlign = TextAlign.Center)
+                if (state.peerDisplayName != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        stringResource(R.string.connecting_peer, state.peerDisplayName),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             TransferPhase.TRANSFERRING -> {
                 val progress = state.progress
@@ -562,9 +701,14 @@ private fun NearbyList(
 private fun PermissionPane(
     role: TransferRole?,
     wifiEnabled: Boolean,
+    bluetoothEnabled: Boolean,
+    needsWifiPanel: Boolean,
+    needsBluetoothEnable: Boolean,
+    radioHint: String?,
     locationNeeded: Boolean,
     onGrant: () -> Unit,
     onOpenWifi: () -> Unit,
+    onEnableBluetooth: () -> Unit,
     onOpenLocation: () -> Unit,
 ) {
     Column(horizontalAlignment = Alignment.Start, modifier = Modifier.fillMaxWidth()) {
@@ -579,15 +723,27 @@ private fun PermissionPane(
         } else {
             Text("• ${stringResource(R.string.permission_location)}")
         }
+        Text("• ${stringResource(R.string.permission_bluetooth)}")
         if (role == TransferRole.RECEIVE && Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) {
             Text("• ${stringResource(R.string.permission_storage)}")
         }
         Spacer(Modifier.height(16.dp))
-        if (!wifiEnabled) {
-            Text(stringResource(R.string.wifi_off_body), color = MaterialTheme.colorScheme.error)
+        if (needsWifiPanel || !wifiEnabled) {
+            Text(
+                radioHint ?: stringResource(R.string.wifi_off_body),
+                color = MaterialTheme.colorScheme.error,
+            )
             Spacer(Modifier.height(8.dp))
             OutlinedButton(onClick = onOpenWifi, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.open_wifi_settings))
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+        if (needsBluetoothEnable || !bluetoothEnabled) {
+            Text(stringResource(R.string.bluetooth_off_body), color = MaterialTheme.colorScheme.error)
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = onEnableBluetooth, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.open_bluetooth_enable))
             }
             Spacer(Modifier.height(8.dp))
         }

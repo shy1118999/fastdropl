@@ -13,4 +13,6 @@ data class HistoryRecord(
     val status: HistoryStatus,
     val savedUri: String?,
     val mimeType: String?,
+    /** Peer display name when known (LocalSend-style alias). */
+    val peerName: String? = null,
 )

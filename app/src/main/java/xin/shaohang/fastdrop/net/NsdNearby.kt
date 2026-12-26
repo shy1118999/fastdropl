@@ -3,8 +3,6 @@ package xin.shaohang.fastdrop.net
 import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
-import android.os.Build
-import android.provider.Settings
 import xin.shaohang.fastdrop.core.QrPayload
 import java.net.Inet4Address
 import java.util.concurrent.ConcurrentHashMap
@@ -25,23 +23,15 @@ class NsdNearby(
     private var discoveryListener: NsdManager.DiscoveryListener? = null
     private val resolving = ConcurrentHashMap.newKeySet<String>()
 
-    fun deviceDisplayName(): String {
-        val name = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) {
-            Settings.Global.getString(appContext.contentResolver, Settings.Global.DEVICE_NAME)
-        } else {
-            null
-        }
-        return name?.takeIf { it.isNotBlank() } ?: Build.MODEL
-    }
-
-    fun advertise(payload: QrPayload, onError: (String) -> Unit = {}) {
+    fun advertise(payload: QrPayload, displayName: String, onError: (String) -> Unit = {}) {
         stopAdvertising()
+        val name = displayName.trim().ifBlank { "面对面快传" }.take(40)
         val info = NsdServiceInfo().apply {
-            serviceName = "FD-${deviceDisplayName()}".take(56)
+            serviceName = "FD-$name".take(56)
             serviceType = SERVICE_TYPE
             port = payload.port
             setAttribute(ATTR_PAYLOAD, payload.encodeNearby())
-            setAttribute(ATTR_NAME, deviceDisplayName().take(40))
+            setAttribute(ATTR_NAME, name)
         }
         val listener = object : NsdManager.RegistrationListener {
             override fun onRegistrationFailed(serviceInfo: NsdServiceInfo?, errorCode: Int) {

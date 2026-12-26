@@ -8,6 +8,16 @@ import android.os.Build
 import androidx.core.content.ContextCompat
 
 object AppPermissions {
+    fun bluetoothPermissions(): Array<String> {
+        val list = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            list += Manifest.permission.BLUETOOTH_SCAN
+            list += Manifest.permission.BLUETOOTH_ADVERTISE
+            list += Manifest.permission.BLUETOOTH_CONNECT
+        }
+        return list.toTypedArray()
+    }
+
     fun sendPermissions(): Array<String> {
         val list = mutableListOf<String>()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -17,7 +27,8 @@ object AppPermissions {
             list += Manifest.permission.ACCESS_FINE_LOCATION
             list += Manifest.permission.ACCESS_COARSE_LOCATION
         }
-        return list.toTypedArray()
+        list += bluetoothPermissions()
+        return list.distinct().toTypedArray()
     }
 
     fun receivePermissions(): Array<String> {

@@ -11,6 +11,14 @@ import xin.shaohang.fastdrop.net.NearbyDevice
 
 enum class AppScreen { HOME, HISTORY, SESSION }
 
+enum class PendingRadioAction {
+    NONE,
+    /** Resume send flow after user turns Wi-Fi on. */
+    CONTINUE_SEND,
+    /** Resume receive / nearby discovery after Wi-Fi / Bluetooth. */
+    CONTINUE_RECEIVE,
+}
+
 data class SessionUiState(
     val screen: AppScreen = AppScreen.HOME,
     val phase: TransferPhase = TransferPhase.IDLE,
@@ -28,4 +36,14 @@ data class SessionUiState(
     val progress: TransferProgress? = null,
     val savedUris: List<Uri> = emptyList(),
     val keepScreenOn: Boolean = false,
+    val displayName: String = "",
+    val wifiEnabled: Boolean = true,
+    val bluetoothEnabled: Boolean = true,
+    /** True when Android 10+ requires opening the system Wi-Fi panel. */
+    val needsWifiPanel: Boolean = false,
+    /** True when Bluetooth enable intent should be shown. */
+    val needsBluetoothEnable: Boolean = false,
+    val radioHint: String? = null,
+    val pendingRadioAction: PendingRadioAction = PendingRadioAction.NONE,
+    val peerDisplayName: String? = null,
 )

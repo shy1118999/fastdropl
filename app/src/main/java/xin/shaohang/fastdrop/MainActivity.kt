@@ -39,6 +39,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        (application as FastDropApp).coordinator.refreshVpn()
+        val coordinator = (application as FastDropApp).coordinator
+        coordinator.refreshVpn()
+        coordinator.onRadioSettingsReturned()
     }
 }
