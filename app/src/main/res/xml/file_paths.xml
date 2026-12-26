@@ -3,10 +3,4 @@
     <external-path
         name="downloads"
         path="Download/" />
-    <external-path
-        name="downloads_legacy"
-        path="Downloads/" />
-    <files-path
-        name="internal"
-        path="." />
 </paths>
