@@ -120,7 +120,7 @@ class ReceiveSession(
         val current = mutableState.value as? ReceiveState.Searching ?: return
         val invite = Invite.decode(text)
         if (invite == null) {
-            mutableState.value = current.copy(notice = "这不是「面对面快传」发送页上的二维码")
+            mutableState.value = current.copy(notice = "这不是「递一下」发送页上的二维码")
             return
         }
         val known = found.value.firstOrNull { it.sessionId == invite.sessionId }

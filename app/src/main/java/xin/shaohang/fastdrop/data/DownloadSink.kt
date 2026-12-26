@@ -19,9 +19,9 @@ import java.io.OutputStream
 
 data class ReceivedFile(val name: String, val size: Long, val mime: String, val uri: Uri)
 
-const val RECEIVE_FOLDER = "面对面快传"
+const val RECEIVE_FOLDER = "递一下"
 
-/** Writes incoming files to `Download/面对面快传/`; [saved] lists those that passed verification. */
+/** Writes incoming files to `Download/递一下/`; [saved] lists those that passed verification. */
 class DownloadSink(private val context: Context) : FileSink {
     val saved = mutableListOf<ReceivedFile>()
 

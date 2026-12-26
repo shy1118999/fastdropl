@@ -65,7 +65,7 @@ fun HomeScreen(
             modifier = Modifier.size(88.dp).clip(RoundedCornerShape(22.dp)),
         )
         Spacer(Modifier.height(12.dp))
-        Text("面对面快传", style = MaterialTheme.typography.headlineLarge)
+        Text("递一下", style = MaterialTheme.typography.headlineLarge)
         TextButton(onClick = { draft = name }) {
             Text("我是 $name")
             Spacer(Modifier.width(6.dp))

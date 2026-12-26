@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Themed-icon version: only the shape counts. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
@@ -6,17 +7,13 @@
     android:viewportHeight="108">
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M26,30h14c3.3,0 6,2.7 6,6v36c0,3.3 -2.7,6 -6,6H26c-3.3,0 -6,-2.7 -6,-6V36c0,-3.3 2.7,-6 6,-6z" />
+        android:pathData="M44,28H57V34a5,5 0 0 0 5,5H68V62a4,4 0 0 1 -4,4H44a4,4 0 0 1 -4,-4V32a4,4 0 0 1 4,-4ZM47,45a2,2 0 0 0 0,4H61a2,2 0 0 0 0,-4ZM47,54a2,2 0 0 0 0,4H56a2,2 0 0 0 0,-4Z" />
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M68,30h14c3.3,0 6,2.7 6,6v36c0,3.3 -2.7,6 -6,6H68c-3.3,0 -6,-2.7 -6,-6V36c0,-3.3 2.7,-6 6,-6z" />
+        android:pathData="M60,29L67,36H62a2,2 0 0 1 -2,-2Z" />
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M40.5,54a13.5,13.5 0,1 1,27 0a13.5,13.5 0,1 1,-27 0" />
-    <path
-        android:fillColor="#000000"
-        android:pathData="M45.5,49.2h9.2l-1.6,-2.4 6.4,4.2 -6.4,4.2 1.6,-2.4H45.5z" />
-    <path
-        android:fillColor="#000000"
-        android:pathData="M62.5,58.8h-9.2l1.6,2.4 -6.4,-4.2 6.4,-4.2 -1.6,2.4h9.2z" />
+        android:pathData="M29,60C32,74 43,79 54,79C65,79 76,74 79,60"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="9"
+        android:strokeLineCap="round" />
 </vector>

@@ -1,17 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Small monochrome notification icon (status bar). Keep simple and white-on-transparent. -->
+<!-- Status bar icon: white on transparent. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
-    android:viewportWidth="24"
-    android:viewportHeight="24">
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M4,5h5c1.1,0 2,0.9 2,2v10c0,1.1 -0.9,2 -2,2H4c-1.1,0 -2,-0.9 -2,-2V7c0,-1.1 0.9,-2 2,-2z" />
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M15,5h5c1.1,0 2,0.9 2,2v10c0,1.1 -0.9,2 -2,2h-5c-1.1,0 -2,-0.9 -2,-2V7c0,-1.1 0.9,-2 2,-2z" />
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M9,11h6v2H9z" />
+    android:viewportWidth="62"
+    android:viewportHeight="62">
+    <group
+        android:translateX="-23"
+        android:translateY="-23">
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M44,28H57V34a5,5 0 0 0 5,5H68V62a4,4 0 0 1 -4,4H44a4,4 0 0 1 -4,-4V32a4,4 0 0 1 4,-4ZM47,45a2,2 0 0 0 0,4H61a2,2 0 0 0 0,-4ZM47,54a2,2 0 0 0 0,4H56a2,2 0 0 0 0,-4Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M60,29L67,36H62a2,2 0 0 1 -2,-2Z" />
+        <path
+            android:pathData="M29,60C32,74 43,79 54,79C65,79 76,74 79,60"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="9"
+            android:strokeLineCap="round" />
+    </group>
 </vector>

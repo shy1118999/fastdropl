@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Simplified Chinese only; screen text lives next to the composables. -->
 <resources>
-    <string name="app_name">面对面快传</string>
+    <string name="app_name">递一下</string>
     <string name="notification_channel">文件传输</string>
     <string name="notification_cancel">取消</string>
 </resources>
