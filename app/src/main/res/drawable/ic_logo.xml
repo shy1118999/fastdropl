@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- In-app logo: the launcher icon as a launcher crops it. Compose cannot load adaptive icons. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="72dp"
+    android:height="72dp"
+    android:viewportWidth="72"
+    android:viewportHeight="72">
+    <group
+        android:translateX="-18"
+        android:translateY="-18">
+        <path
+            android:fillColor="#F0542D"
+            android:pathData="M18,18h72v72H18z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M44,28H58L68,38V62a4,4 0 0 1 -4,4H44a4,4 0 0 1 -4,-4V32a4,4 0 0 1 4,-4Z" />
+        <path
+            android:fillColor="#FFC2AE"
+            android:pathData="M58,28L68,38H62a4,4 0 0 1 -4,-4Z" />
+        <path
+            android:pathData="M47,47H61M47,56H56"
+            android:strokeColor="#F0542D"
+            android:strokeWidth="4"
+            android:strokeLineCap="round" />
+        <path
+            android:pathData="M29,60C32,74 43,79 54,79C65,79 76,74 79,60"
+            android:strokeColor="#FFE08A"
+            android:strokeWidth="9"
+            android:strokeLineCap="round" />
+    </group>
+</vector>

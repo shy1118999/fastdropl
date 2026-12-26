@@ -1,0 +1,56 @@
+# Built artifacts
+*.apk
+*.ap_
+*.aab
+*.aar
+*.dex
+*.class
+bin/
+gen/
+out/
+build/
+app/build/
+
+# Gradle
+.gradle/
+**/build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# Local SDK / machine config
+local.properties
+.cxx/
+.externalNativeBuild/
+captures/
+
+# IDE
+*.iml
+.idea/
+.idea/caches/
+.idea/libraries/
+.idea/modules.xml
+.idea/workspace.xml
+.idea/navEditor.xml
+.idea/assetWizardSettings.xml
+*.ipr
+*.iws
+.vscode/
+*.swp
+*~
+
+# Kotlin / Android Studio caches
+.kotlin/
+.navigation/
+.DS_Store
+Thumbs.db
+
+# Logs and local caches
+*.log
+*.hprof
+.cache/
+
+# Agent / local uploads (never commit)
+uploads/
+*.tar.gz
+*.tar
+agent-tools/
+
