@@ -83,7 +83,7 @@ class TransferStateMachine(
                         }
                     }
                     TransferEvent.PERMISSIONS_DENIED -> current.copy(
-                        phase = TransferPhase.FAILED,
+                        phase = TransferPhase.PERMISSIONS,
                         error = error ?: "未授予必要权限",
                     )
                     else -> current

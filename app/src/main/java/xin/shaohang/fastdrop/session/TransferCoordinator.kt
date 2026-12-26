@@ -13,11 +13,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import xin.shaohang.fastdrop.permission.AppPermissions
 import xin.shaohang.fastdrop.core.IncomingSink
 import xin.shaohang.fastdrop.core.LinkTransport
 import xin.shaohang.fastdrop.core.QrPayload
@@ -46,7 +48,6 @@ import xin.shaohang.fastdrop.net.NsdNearby
 import xin.shaohang.fastdrop.net.RadioHelper
 import xin.shaohang.fastdrop.net.SocketBinder
 import xin.shaohang.fastdrop.net.VpnDetector
-import xin.shaohang.fastdrop.net.WifiDirectNearby
 import xin.shaohang.fastdrop.net.WifiJoiner
 import xin.shaohang.fastdrop.service.TransferForegroundService
 import xin.shaohang.fastdrop.ui.qr.QrBitmaps
@@ -64,7 +65,6 @@ class TransferCoordinator(
     private val displayNameStore = DisplayNameStore(app)
     private val connectivity = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
     private val nsdNearby = NsdNearby(app)
-    private val wifiDirectNearby = WifiDirectNearby(app)
     private val bleNearby = BleNearby(app)
 
     private val _ui = MutableStateFlow(
@@ -92,7 +92,10 @@ class TransferCoordinator(
     private var currentPayload: QrPayload? = null
     private var forceHotspot = false
     private var lastPeerName: String? = null
+    private var lastBleAddress: String? = null
     private var discoveryStartedAt = 0L
+    private var lanFallbackJob: Job? = null
+    private var wifiEnableJob: Job? = null
 
     fun history(): List<HistoryRecord> = historyStore.list()
 
@@ -131,66 +134,40 @@ class TransferCoordinator(
         when (pending) {
             PendingRadioAction.CONTINUE_SEND -> {
                 if (!wifiOn) {
-                    _ui.update {
-                        it.copy(
-                            needsWifiPanel = true,
-                            radioHint = WIFI_PANEL_HINT,
-                            wifiEnabled = false,
-                        )
+                    if (_ui.value.wifiEnableInProgress) return
+                    if (_ui.value.needsWifiPanel) {
+                        _ui.update { it.copy(wifiEnabled = false) }
+                        return
                     }
+                    requestWifiThenContinue(PendingRadioAction.CONTINUE_SEND)
                     return
                 }
                 _ui.update {
                     it.copy(
                         needsWifiPanel = false,
+                        wifiEnableInProgress = false,
                         radioHint = null,
                         pendingRadioAction = PendingRadioAction.NONE,
                         wifiEnabled = true,
                     )
                 }
-                if (_ui.value.phase == TransferPhase.PERMISSIONS && _ui.value.role == TransferRole.SEND) {
-                    // Stay on permissions; user still taps grant if needed.
-                } else if (_ui.value.phase == TransferPhase.PICKING_FILES) {
-                    // Picker already launched / will launch.
-                } else if (pendingPicked.isNotEmpty() &&
-                    _ui.value.role == TransferRole.SEND &&
-                    _ui.value.phase in setOf(TransferPhase.PREPARING_LINK, TransferPhase.FAILED, TransferPhase.PERMISSIONS)
-                ) {
-                    machine.dispatch(TransferEvent.RESET)
-                    machine.dispatch(TransferEvent.START_SEND)
-                    machine.dispatch(TransferEvent.PERMISSIONS_GRANTED)
-                    machine.dispatch(TransferEvent.FILES_PICKED)
-                    _ui.update {
-                        it.copy(
-                            phase = TransferPhase.PREPARING_LINK,
-                            pickedFiles = pendingPicked,
-                            statusText = if (forceHotspot) "正在准备临时 Wi-Fi 通道…" else "正在准备连接（优先同一局域网）…",
-                            errorText = null,
-                            keepScreenOn = true,
-                        )
-                    }
-                    startForeground()
-                    val generation = linkGeneration.incrementAndGet()
-                    worker = scope.launch {
-                        runSend(pendingPicked, preferLan = !forceHotspot, generation = generation)
-                    }
-                }
+                continueSendAfterWifiReady()
             }
             PendingRadioAction.CONTINUE_RECEIVE -> {
                 if (!wifiOn) {
-                    _ui.update {
-                        it.copy(
-                            needsWifiPanel = true,
-                            radioHint = WIFI_PANEL_HINT,
-                            wifiEnabled = false,
-                        )
+                    if (_ui.value.wifiEnableInProgress) return
+                    if (_ui.value.needsWifiPanel) {
+                        _ui.update { it.copy(wifiEnabled = false) }
+                        return
                     }
+                    requestWifiThenContinue(PendingRadioAction.CONTINUE_RECEIVE)
                     return
                 }
                 val stillNeedBt = RadioHelper.hasBluetoothLe(app) && !btOn
                 _ui.update {
                     it.copy(
                         needsWifiPanel = false,
+                        wifiEnableInProgress = false,
                         needsBluetoothEnable = stillNeedBt,
                         radioHint = if (stillNeedBt) BT_ENABLE_HINT else null,
                         pendingRadioAction = if (stillNeedBt) {
@@ -202,13 +179,8 @@ class TransferCoordinator(
                         bluetoothEnabled = btOn,
                     )
                 }
-                if (!stillNeedBt && _ui.value.phase == TransferPhase.SCANNING) {
-                    startNearbyDiscovery()
-                } else if (!stillNeedBt &&
-                    _ui.value.phase == TransferPhase.PERMISSIONS &&
-                    _ui.value.role == TransferRole.RECEIVE
-                ) {
-                    // User continues with grant.
+                if (!stillNeedBt) {
+                    continueReceiveAfterWifiReady()
                 }
             }
             PendingRadioAction.NONE -> Unit
@@ -234,6 +206,11 @@ class TransferCoordinator(
         cleanupNow()
         forceHotspot = false
         lastPeerName = null
+        lastBleAddress = null
+        lanFallbackJob?.cancel()
+        lanFallbackJob = null
+        wifiEnableJob?.cancel()
+        wifiEnableJob = null
         machine.dispatch(TransferEvent.RESET)
         _ui.value = homeState()
     }
@@ -242,10 +219,11 @@ class TransferCoordinator(
         cancelled.set(false)
         forceHotspot = false
         lastPeerName = null
+        lastBleAddress = null
         stopNearbyDiscovery()
         machine.dispatch(TransferEvent.RESET)
         machine.dispatch(TransferEvent.START_SEND)
-        val wifi = prepareWifiForTransfer(PendingRadioAction.CONTINUE_SEND)
+        val wifiOff = !RadioHelper.isWifiEnabled(app)
         _ui.value = SessionUiState(
             screen = AppScreen.SESSION,
             phase = TransferPhase.PERMISSIONS,
@@ -254,22 +232,25 @@ class TransferCoordinator(
             vpnActive = VpnDetector.isVpnActive(app),
             keepScreenOn = true,
             displayName = displayNameStore.current(),
-            wifiEnabled = RadioHelper.isWifiEnabled(app),
+            wifiEnabled = !wifiOff,
             bluetoothEnabled = RadioHelper.isBluetoothEnabled(app),
-            needsWifiPanel = wifi.needsPanel,
-            radioHint = wifi.hint,
-            pendingRadioAction = wifi.pending,
+            needsWifiPanel = false,
+            wifiEnableInProgress = wifiOff,
+            radioHint = if (wifiOff) WIFI_REQUEST_HINT else null,
+            pendingRadioAction = if (wifiOff) PendingRadioAction.CONTINUE_SEND else PendingRadioAction.NONE,
         )
+        if (wifiOff) requestWifiThenContinue(PendingRadioAction.CONTINUE_SEND)
     }
 
     fun beginReceive() {
         cancelled.set(false)
         forceHotspot = false
         lastPeerName = null
+        lastBleAddress = null
         machine.dispatch(TransferEvent.RESET)
         machine.dispatch(TransferEvent.START_RECEIVE)
-        val wifi = prepareWifiForTransfer(PendingRadioAction.CONTINUE_RECEIVE)
-        val bt = prepareBluetoothForDiscovery(wifi.pending)
+        val wifiOff = !RadioHelper.isWifiEnabled(app)
+        val bt = prepareBluetoothForDiscovery(PendingRadioAction.CONTINUE_RECEIVE)
         _ui.value = SessionUiState(
             screen = AppScreen.SESSION,
             phase = TransferPhase.PERMISSIONS,
@@ -278,23 +259,27 @@ class TransferCoordinator(
             vpnActive = VpnDetector.isVpnActive(app),
             keepScreenOn = true,
             displayName = displayNameStore.current(),
-            wifiEnabled = RadioHelper.isWifiEnabled(app),
+            wifiEnabled = !wifiOff,
             bluetoothEnabled = RadioHelper.isBluetoothEnabled(app),
-            needsWifiPanel = wifi.needsPanel,
+            needsWifiPanel = false,
+            wifiEnableInProgress = wifiOff,
             needsBluetoothEnable = bt.needsEnable,
-            radioHint = wifi.hint ?: bt.hint,
+            radioHint = when {
+                wifiOff -> WIFI_REQUEST_HINT
+                else -> bt.hint
+            },
             pendingRadioAction = when {
-                wifi.needsPanel -> PendingRadioAction.CONTINUE_RECEIVE
-                bt.needsEnable -> PendingRadioAction.CONTINUE_RECEIVE
+                wifiOff || bt.needsEnable -> PendingRadioAction.CONTINUE_RECEIVE
                 else -> PendingRadioAction.NONE
             },
         )
+        if (wifiOff) requestWifiThenContinue(PendingRadioAction.CONTINUE_RECEIVE)
     }
 
     fun onPermissionsResult(granted: Boolean, denied: List<String> = emptyList()) {
         if (!granted) {
             machine.dispatch(TransferEvent.PERMISSIONS_DENIED)
-            val hint = xin.shaohang.fastdrop.permission.AppPermissions.denialMessage(denied)
+            val hint = AppPermissions.denialMessage(denied)
             _ui.update {
                 it.copy(
                     phase = TransferPhase.PERMISSIONS,
@@ -313,59 +298,37 @@ class TransferCoordinator(
         }
         val role = machine.state.role
         if (role == TransferRole.SEND) {
-            val wifi = prepareWifiForTransfer(PendingRadioAction.CONTINUE_SEND)
-            if (wifi.needsPanel) {
+            if (!RadioHelper.isWifiEnabled(app) || _ui.value.wifiEnableInProgress) {
                 _ui.update {
                     it.copy(
                         phase = TransferPhase.PERMISSIONS,
-                        statusText = "请先打开 Wi-Fi",
-                        needsWifiPanel = true,
-                        radioHint = wifi.hint,
+                        statusText = "正在请求打开 Wi-Fi…",
                         pendingRadioAction = PendingRadioAction.CONTINUE_SEND,
                         errorText = null,
                     )
                 }
+                requestWifiThenContinue(PendingRadioAction.CONTINUE_SEND)
                 return
             }
-            _ui.update {
-                it.copy(
-                    phase = TransferPhase.PICKING_FILES,
-                    statusText = "请选择要发送的文件",
-                    errorText = null,
-                    needsWifiPanel = false,
-                    radioHint = null,
-                    pendingRadioAction = PendingRadioAction.NONE,
-                )
-            }
+            continueSendAfterWifiReady()
         } else {
-            val wifi = prepareWifiForTransfer(PendingRadioAction.CONTINUE_RECEIVE)
             val bt = prepareBluetoothForDiscovery(PendingRadioAction.CONTINUE_RECEIVE)
-            if (wifi.needsPanel || bt.needsEnable) {
+            if (!RadioHelper.isWifiEnabled(app) || _ui.value.wifiEnableInProgress || bt.needsEnable) {
                 _ui.update {
                     it.copy(
                         phase = TransferPhase.PERMISSIONS,
                         statusText = "请先打开 Wi-Fi / 蓝牙后再继续",
-                        needsWifiPanel = wifi.needsPanel,
                         needsBluetoothEnable = bt.needsEnable,
-                        radioHint = wifi.hint ?: bt.hint,
                         pendingRadioAction = PendingRadioAction.CONTINUE_RECEIVE,
                         errorText = null,
                     )
                 }
+                if (!RadioHelper.isWifiEnabled(app) && !_ui.value.wifiEnableInProgress) {
+                    requestWifiThenContinue(PendingRadioAction.CONTINUE_RECEIVE)
+                }
                 return
             }
-            _ui.update {
-                it.copy(
-                    phase = TransferPhase.SCANNING,
-                    statusText = "可点选附近设备，或扫描对方二维码",
-                    errorText = null,
-                    needsWifiPanel = false,
-                    needsBluetoothEnable = false,
-                    radioHint = null,
-                    pendingRadioAction = PendingRadioAction.NONE,
-                )
-            }
-            startNearbyDiscovery()
+            continueReceiveAfterWifiReady()
         }
     }
 
@@ -377,20 +340,20 @@ class TransferCoordinator(
         }
         val picked = OutgoingFiles.resolve(app.contentResolver, uris)
         pendingPicked = picked
-        val wifi = prepareWifiForTransfer(PendingRadioAction.CONTINUE_SEND)
-        if (wifi.needsPanel) {
+        if (!RadioHelper.isWifiEnabled(app)) {
             machine.dispatch(TransferEvent.FILES_PICKED)
             _ui.update {
                 it.copy(
                     phase = TransferPhase.PERMISSIONS,
                     pickedFiles = picked,
-                    statusText = "请先打开 Wi-Fi 再继续发送",
-                    needsWifiPanel = true,
-                    radioHint = wifi.hint,
+                    statusText = "正在请求打开 Wi-Fi 再继续发送",
                     pendingRadioAction = PendingRadioAction.CONTINUE_SEND,
                     role = TransferRole.SEND,
+                    wifiEnableInProgress = true,
+                    radioHint = WIFI_REQUEST_HINT,
                 )
             }
+            requestWifiThenContinue(PendingRadioAction.CONTINUE_SEND)
             return
         }
         machine.dispatch(TransferEvent.FILES_PICKED)
@@ -409,11 +372,18 @@ class TransferCoordinator(
     }
 
     fun switchToHotspotChannel() {
+        switchToHotspotChannel(auto = false)
+    }
+
+    private fun switchToHotspotChannel(auto: Boolean) {
         if (_ui.value.role != TransferRole.SEND) return
         if (_ui.value.phase != TransferPhase.WAITING_PEER && _ui.value.phase != TransferPhase.FAILED) return
         val picked = pendingPicked
         if (picked.isEmpty()) return
+        if (forceHotspot && _ui.value.phase == TransferPhase.PREPARING_LINK) return
         forceHotspot = true
+        lanFallbackJob?.cancel()
+        lanFallbackJob = null
         val generation = linkGeneration.incrementAndGet()
         cancelled.set(true)
         try {
@@ -438,7 +408,11 @@ class TransferCoordinator(
                 phase = TransferPhase.PREPARING_LINK,
                 role = TransferRole.SEND,
                 pickedFiles = picked,
-                statusText = "正在改用临时 Wi-Fi 通道…",
+                statusText = if (auto) {
+                    "未检测到同一局域网连接，正在自动改用临时 Wi-Fi…"
+                } else {
+                    "正在改用临时 Wi-Fi 通道…"
+                },
                 errorText = null,
                 qrBitmap = null,
                 canSwitchToHotspot = false,
@@ -500,13 +474,19 @@ class TransferCoordinator(
                         nearbyDevices = emptyList(),
                     )
                 }
+                lastBleAddress = address
                 stopNearbyDiscovery(keepBleAdvertise = false)
                 worker = scope.launch {
                     try {
                         val payload = withContext(Dispatchers.IO) {
                             bleNearby.fetchPayload(address)
                         }
-                        connectWithPayload(payload, fromNearby = true, peerName = device.displayName)
+                        connectWithPayload(
+                            payload,
+                            fromNearby = true,
+                            peerName = device.displayName,
+                            bleAddress = address,
+                        )
                     } catch (e: Exception) {
                         val msg = e.message?.takeIf { it.any { ch -> ch.code > 127 } }
                             ?: "无法通过蓝牙获取连接信息，请靠近对方后重试，或改用扫码"
@@ -523,16 +503,18 @@ class TransferCoordinator(
                 }
             }
             NearbySource.WIFI_DIRECT -> {
-                _ui.update {
-                    it.copy(
-                        errorText = "已发现 Wi-Fi Direct 设备「${device.displayName}」，但系统无法在未配对时自动交换连接信息。请改用蓝牙附近列表（双方均开蓝牙），或扫描发送方二维码。",
-                    )
-                }
+                // Wi-Fi Direct peers are no longer listed: they cannot carry a session payload.
             }
         }
     }
 
-    private fun connectWithPayload(payload: QrPayload, fromNearby: Boolean, peerName: String?) {
+    private fun connectWithPayload(
+        payload: QrPayload,
+        fromNearby: Boolean,
+        peerName: String?,
+        bleAddress: String? = lastBleAddress,
+    ) {
+        lastBleAddress = bleAddress
         stopNearbyDiscovery()
         machine.dispatch(TransferEvent.QR_SCANNED)
         sessionToken = payload.token
@@ -561,6 +543,8 @@ class TransferCoordinator(
 
     fun cancel() {
         cancelled.set(true)
+        wifiEnableJob?.cancel()
+        wifiEnableJob = null
         stopNearbyDiscovery()
         try {
             clientSocket?.close()
@@ -582,35 +566,203 @@ class TransferCoordinator(
                 canSwitchToHotspot = false,
                 pendingRadioAction = PendingRadioAction.NONE,
                 needsWifiPanel = false,
+                wifiEnableInProgress = false,
                 needsBluetoothEnable = false,
             )
         }
         cleanupAsync()
     }
 
-    private data class WifiPrep(
-        val needsPanel: Boolean,
-        val hint: String?,
-        val pending: PendingRadioAction,
-    )
-
     private data class BtPrep(
         val needsEnable: Boolean,
         val hint: String?,
     )
 
-    private fun prepareWifiForTransfer(pending: PendingRadioAction): WifiPrep {
+    private fun sendPermissionsReady(): Boolean =
+        AppPermissions.hasAll(app, AppPermissions.sendPermissions())
+
+    private fun receivePermissionsReady(): Boolean =
+        AppPermissions.hasAll(app, AppPermissions.receivePermissions())
+
+    private fun continueSendAfterWifiReady() {
+        if (_ui.value.role != TransferRole.SEND) return
+        if (!RadioHelper.isWifiEnabled(app)) return
+        if (pendingPicked.isNotEmpty() &&
+            _ui.value.phase in setOf(
+                TransferPhase.PREPARING_LINK,
+                TransferPhase.FAILED,
+                TransferPhase.PERMISSIONS,
+                TransferPhase.PICKING_FILES,
+            )
+        ) {
+            machine.dispatch(TransferEvent.RESET)
+            machine.dispatch(TransferEvent.START_SEND)
+            machine.dispatch(TransferEvent.PERMISSIONS_GRANTED)
+            machine.dispatch(TransferEvent.FILES_PICKED)
+            _ui.update {
+                it.copy(
+                    phase = TransferPhase.PREPARING_LINK,
+                    pickedFiles = pendingPicked,
+                    statusText = if (forceHotspot) "正在准备临时 Wi-Fi 通道…" else "正在准备连接（优先同一局域网）…",
+                    errorText = null,
+                    keepScreenOn = true,
+                    needsWifiPanel = false,
+                    wifiEnableInProgress = false,
+                    radioHint = null,
+                    pendingRadioAction = PendingRadioAction.NONE,
+                )
+            }
+            startForeground()
+            val generation = linkGeneration.incrementAndGet()
+            worker = scope.launch {
+                runSend(pendingPicked, preferLan = !forceHotspot, generation = generation)
+            }
+            return
+        }
+        if (_ui.value.phase == TransferPhase.PICKING_FILES) return
+        if (_ui.value.phase == TransferPhase.PERMISSIONS && sendPermissionsReady()) {
+            machine.dispatch(TransferEvent.PERMISSIONS_GRANTED)
+            _ui.update {
+                it.copy(
+                    phase = TransferPhase.PICKING_FILES,
+                    statusText = "请选择要发送的文件",
+                    errorText = null,
+                    needsWifiPanel = false,
+                    wifiEnableInProgress = false,
+                    radioHint = null,
+                    pendingRadioAction = PendingRadioAction.NONE,
+                    wifiEnabled = true,
+                )
+            }
+        }
+    }
+
+    private fun continueReceiveAfterWifiReady() {
+        if (_ui.value.role != TransferRole.RECEIVE) return
+        if (!RadioHelper.isWifiEnabled(app)) return
+        val bt = prepareBluetoothForDiscovery(PendingRadioAction.CONTINUE_RECEIVE)
+        if (bt.needsEnable) {
+            _ui.update {
+                it.copy(
+                    needsBluetoothEnable = true,
+                    radioHint = bt.hint,
+                    pendingRadioAction = PendingRadioAction.CONTINUE_RECEIVE,
+                    bluetoothEnabled = false,
+                    wifiEnabled = true,
+                    wifiEnableInProgress = false,
+                    needsWifiPanel = false,
+                )
+            }
+            return
+        }
+        if (_ui.value.phase == TransferPhase.SCANNING) {
+            startNearbyDiscovery()
+            return
+        }
+        if (_ui.value.phase == TransferPhase.PERMISSIONS && receivePermissionsReady()) {
+            machine.dispatch(TransferEvent.PERMISSIONS_GRANTED)
+            _ui.update {
+                it.copy(
+                    phase = TransferPhase.SCANNING,
+                    statusText = "可点选附近设备，或扫描对方二维码",
+                    errorText = null,
+                    needsWifiPanel = false,
+                    wifiEnableInProgress = false,
+                    needsBluetoothEnable = false,
+                    radioHint = null,
+                    pendingRadioAction = PendingRadioAction.NONE,
+                    wifiEnabled = true,
+                    bluetoothEnabled = true,
+                )
+            }
+            startNearbyDiscovery()
+        }
+    }
+
+    private fun requestWifiThenContinue(pending: PendingRadioAction) {
         if (RadioHelper.isWifiEnabled(app)) {
-            return WifiPrep(false, null, PendingRadioAction.NONE)
+            _ui.update {
+                it.copy(
+                    wifiEnabled = true,
+                    wifiEnableInProgress = false,
+                    needsWifiPanel = false,
+                    pendingRadioAction = pending,
+                )
+            }
+            onRadioSettingsReturned()
+            return
         }
-        return when (RadioHelper.tryEnableWifi(app)) {
-            RadioHelper.WifiEnableResult.ALREADY_ON,
-            RadioHelper.WifiEnableResult.ENABLED,
-            -> WifiPrep(false, null, PendingRadioAction.NONE)
-            RadioHelper.WifiEnableResult.NEEDS_USER_PANEL,
-            RadioHelper.WifiEnableResult.UNAVAILABLE,
-            -> WifiPrep(true, WIFI_PANEL_HINT, pending)
+        if (wifiEnableJob?.isActive == true) {
+            _ui.update {
+                it.copy(
+                    wifiEnabled = false,
+                    wifiEnableInProgress = true,
+                    needsWifiPanel = false,
+                    radioHint = WIFI_REQUEST_HINT,
+                    pendingRadioAction = pending,
+                )
+            }
+            return
         }
+        wifiEnableJob = scope.launch {
+            _ui.update {
+                it.copy(
+                    wifiEnabled = false,
+                    wifiEnableInProgress = true,
+                    needsWifiPanel = false,
+                    radioHint = WIFI_REQUEST_HINT,
+                    pendingRadioAction = pending,
+                    statusText = "正在请求打开 Wi-Fi…",
+                )
+            }
+            val result = RadioHelper.tryEnableWifi(app)
+            val timeoutMs = when (result) {
+                RadioHelper.WifiEnableResult.ALREADY_ON,
+                RadioHelper.WifiEnableResult.REQUEST_ACCEPTED,
+                -> WIFI_ENABLE_ACCEPTED_TIMEOUT_MS
+                RadioHelper.WifiEnableResult.REQUEST_REJECTED,
+                RadioHelper.WifiEnableResult.UNAVAILABLE,
+                -> WIFI_ENABLE_REJECTED_TIMEOUT_MS
+            }
+            val enabled = pollWifiEnabled(timeoutMs)
+            if (enabled) {
+                _ui.update {
+                    it.copy(
+                        wifiEnabled = true,
+                        wifiEnableInProgress = false,
+                        needsWifiPanel = false,
+                        radioHint = null,
+                    )
+                }
+                onRadioSettingsReturned()
+            } else {
+                _ui.update {
+                    it.copy(
+                        wifiEnabled = false,
+                        wifiEnableInProgress = false,
+                        needsWifiPanel = true,
+                        radioHint = WIFI_PANEL_HINT,
+                        pendingRadioAction = pending,
+                        statusText = "请先打开 Wi-Fi",
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun pollWifiEnabled(timeoutMs: Long): Boolean {
+        val started = System.currentTimeMillis()
+        var deadline = started + timeoutMs
+        val hardCap = started + WIFI_ENABLE_HARD_CAP_MS
+        while (System.currentTimeMillis() < deadline && System.currentTimeMillis() < hardCap) {
+            if (RadioHelper.isWifiEnabled(app)) return true
+            // Confirmation dialog keeps Wi-Fi off until the user answers; keep waiting.
+            if (RadioHelper.isWifiEnabling(app)) {
+                deadline = minOf(hardCap, maxOf(deadline, System.currentTimeMillis() + WIFI_ENABLING_EXTEND_MS))
+            }
+            delay(300L)
+        }
+        return RadioHelper.isWifiEnabled(app)
     }
 
     private fun prepareBluetoothForDiscovery(@Suppress("UNUSED_PARAMETER") pendingIfNeeded: PendingRadioAction): BtPrep {
@@ -674,9 +826,26 @@ class TransferCoordinator(
                 }
             }
             // Always BLE-advertise the live session so cross-network peers can tap without QR.
+            bleNearby.onNeedHotspotFallback = {
+                if (transport == LinkTransport.LAN && _ui.value.phase == TransferPhase.WAITING_PEER) {
+                    switchToHotspotChannel(auto = true)
+                }
+            }
             bleNearby.startSessionAdvertise(myName, payload) { msg ->
                 _ui.update { state ->
                     if (state.errorText == null) state.copy(errorText = msg) else state
+                }
+            }
+            if (transport == LinkTransport.LAN) {
+                lanFallbackJob?.cancel()
+                lanFallbackJob = scope.launch {
+                    kotlinx.coroutines.delay(LAN_WAIT_BEFORE_HOTSPOT_MS)
+                    if (generation == linkGeneration.get() &&
+                        _ui.value.phase == TransferPhase.WAITING_PEER &&
+                        _ui.value.linkTransport == LinkTransport.LAN
+                    ) {
+                        switchToHotspotChannel(auto = true)
+                    }
                 }
             }
 
@@ -708,6 +877,8 @@ class TransferCoordinator(
                 server.soTimeout = 0
                 server.accept()
             }
+            lanFallbackJob?.cancel()
+            lanFallbackJob = null
             clientSocket = socket
             machine.dispatch(TransferEvent.WIFI_CONNECTED)
             _ui.update {
@@ -763,11 +934,21 @@ class TransferCoordinator(
         }
     }
 
-    private suspend fun runReceive(payload: QrPayload) {
+    private suspend fun runReceive(initial: QrPayload) {
         val saved = mutableListOf<Pair<Uri, TransferProtocol.FileMeta>>()
         val store = ReceivedFileStore(app)
+        var payload = initial
         try {
             acquireLocks()
+            if (payload.transport == LinkTransport.LAN) {
+                val lanSocket = tryLanConnect(payload)
+                if (lanSocket != null) {
+                    receiveOnSocket(lanSocket, payload, store, saved)
+                    return
+                }
+                payload = awaitHotspotFallback(payload)
+                currentPayload = payload
+            }
             val network: Network? = if (payload.transport.needsWifiJoin()) {
                 _ui.update {
                     it.copy(statusText = "请在系统弹窗中允许连接临时 Wi-Fi…")
@@ -787,92 +968,162 @@ class TransferCoordinator(
                 }
             }
 
-            machine.dispatch(TransferEvent.WIFI_CONNECTED)
             _ui.update {
                 it.copy(
                     phase = TransferPhase.HANDSHAKING,
-                    statusText = if (payload.transport == LinkTransport.LAN) {
-                        "正在连接发送方 ${payload.hostIpv4}:${payload.port}…"
-                    } else {
-                        "已加入临时网络，正在连接发送方…"
-                    },
+                    statusText = "已加入临时网络，正在连接发送方…",
                 )
             }
 
             val socket = withContext(Dispatchers.IO) {
                 connectWithRetry(network, payload)
             }
-            clientSocket = socket
-            machine.dispatch(TransferEvent.HANDSHAKE_OK)
-            _ui.update { it.copy(phase = TransferPhase.TRANSFERRING, statusText = "正在接收") }
-            TransferForegroundService.update(app, "正在传输文件")
-
-            withContext(Dispatchers.IO) {
-                TransferEngine.receive(
-                    socket = socket,
-                    token = payload.token,
-                    cancelled = { cancelled.get() },
-                    listener = { progress ->
-                        _ui.update { state ->
-                            state.copy(
-                                phase = TransferPhase.TRANSFERRING,
-                                progress = progress,
-                                statusText = "正在接收 ${progress.fileName}",
-                            )
-                        }
-                    },
-                    sink = object : IncomingSink {
-                        private var currentUri: Uri? = null
-
-                        override fun openOutput(meta: TransferProtocol.FileMeta) =
-                            store.openOutput(meta.name, meta.mime).also { currentUri = it.first }.second
-
-                        override fun onFileSaved(
-                            meta: TransferProtocol.FileMeta,
-                            sha256: ByteArray,
-                            bytes: Long,
-                        ) {
-                            val uri = currentUri ?: return
-                            currentUri = null
-                            store.finish(uri, success = true)
-                            saved += uri to meta
-                            historyStore.add(
-                                HistoryRecord(
-                                    id = historyStore.newId(),
-                                    fileName = meta.name,
-                                    sizeBytes = bytes,
-                                    timestampMs = System.currentTimeMillis(),
-                                    direction = HistoryDirection.RECEIVED,
-                                    status = HistoryStatus.SUCCESS,
-                                    savedUri = uri.toString(),
-                                    mimeType = meta.mime,
-                                    peerName = lastPeerName,
-                                ),
-                            )
-                        }
-
-                        override fun onFileFailed(meta: TransferProtocol.FileMeta, reason: String) {
-                            val uri = currentUri
-                            currentUri = null
-                            uri?.let { store.finish(it, success = false) }
-                        }
-                    },
-                )
-            }
-            machine.dispatch(TransferEvent.TRANSFER_DONE)
-            _ui.update {
-                it.copy(
-                    phase = TransferPhase.SUCCESS,
-                    statusText = "接收完成，文件已保存到 下载/面对面快传",
-                    savedUris = saved.map { pair -> pair.first },
-                    keepScreenOn = false,
-                )
-            }
+            receiveOnSocket(socket, payload, store, saved)
         } catch (e: Exception) {
             handleFailure(e, payload)
         } finally {
             store.abandonAll()
             cleanupNow()
+        }
+    }
+
+    private suspend fun tryLanConnect(payload: QrPayload): Socket? {
+        _ui.update { it.copy(statusText = "正在尝试同一局域网连接…") }
+        val network = HostAddressFinder.findWifiNetwork(app)
+        if (network != null) {
+            SocketBinder.bindProcess(connectivity, network)
+        }
+        return withContext(Dispatchers.IO) {
+            repeat(4) { attempt ->
+                if (cancelled.get()) throw TransferCancelledException()
+                try {
+                    return@withContext SocketBinder.connect(network, payload.hostIpv4, payload.port, 2_500)
+                } catch (_: Exception) {
+                    Thread.sleep(250L * (attempt + 1))
+                }
+            }
+            null
+        }
+    }
+
+    private suspend fun awaitHotspotFallback(lanPayload: QrPayload): QrPayload {
+        val address = lastBleAddress
+        if (address.isNullOrBlank()) {
+            throw IllegalStateException(
+                "无法通过局域网连上发送方。对方约 12 秒后会自动改用临时 Wi-Fi，请等发送页二维码更新后重新扫描；或返回后用蓝牙点选附近设备。",
+            )
+        }
+        _ui.update {
+            it.copy(
+                statusText = "不在同一局域网，正在请对方开启临时 Wi-Fi…",
+                linkTransport = lanPayload.transport,
+            )
+        }
+        withContext(Dispatchers.IO) {
+            try {
+                bleNearby.requestHotspotFallback(address)
+            } catch (_: Exception) {
+                // Sender also auto-falls back after the LAN wait window.
+            }
+        }
+        val deadline = System.currentTimeMillis() + 28_000L
+        var lastError: Exception? = null
+        while (System.currentTimeMillis() < deadline) {
+            if (cancelled.get()) throw TransferCancelledException()
+            try {
+                val next = withContext(Dispatchers.IO) { bleNearby.fetchPayload(address) }
+                if (next.transport.needsWifiJoin()) {
+                    _ui.update {
+                        it.copy(
+                            statusText = "已拿到临时 Wi-Fi 信息，准备加入…",
+                            linkTransport = next.transport,
+                        )
+                    }
+                    return next
+                }
+            } catch (e: Exception) {
+                lastError = e
+            }
+            kotlinx.coroutines.delay(1_200L)
+        }
+        throw IllegalStateException(
+            "对方未能及时开启临时 Wi-Fi。请确认双方蓝牙开启、靠近后重试，或扫描发送页上更新后的二维码。",
+            lastError,
+        )
+    }
+
+    private suspend fun receiveOnSocket(
+        socket: Socket,
+        payload: QrPayload,
+        store: ReceivedFileStore,
+        saved: MutableList<Pair<Uri, TransferProtocol.FileMeta>>,
+    ) {
+        clientSocket = socket
+        machine.dispatch(TransferEvent.WIFI_CONNECTED)
+        machine.dispatch(TransferEvent.HANDSHAKE_OK)
+        _ui.update { it.copy(phase = TransferPhase.TRANSFERRING, statusText = "正在接收") }
+        TransferForegroundService.update(app, "正在传输文件")
+
+        withContext(Dispatchers.IO) {
+            TransferEngine.receive(
+                socket = socket,
+                token = payload.token,
+                cancelled = { cancelled.get() },
+                listener = { progress ->
+                    _ui.update { state ->
+                        state.copy(
+                            phase = TransferPhase.TRANSFERRING,
+                            progress = progress,
+                            statusText = "正在接收 ${progress.fileName}",
+                        )
+                    }
+                },
+                sink = object : IncomingSink {
+                    private var currentUri: Uri? = null
+
+                    override fun openOutput(meta: TransferProtocol.FileMeta) =
+                        store.openOutput(meta.name, meta.mime).also { currentUri = it.first }.second
+
+                    override fun onFileSaved(
+                        meta: TransferProtocol.FileMeta,
+                        sha256: ByteArray,
+                        bytes: Long,
+                    ) {
+                        val uri = currentUri ?: return
+                        currentUri = null
+                        store.finish(uri, success = true)
+                        saved += uri to meta
+                        historyStore.add(
+                            HistoryRecord(
+                                id = historyStore.newId(),
+                                fileName = meta.name,
+                                sizeBytes = bytes,
+                                timestampMs = System.currentTimeMillis(),
+                                direction = HistoryDirection.RECEIVED,
+                                status = HistoryStatus.SUCCESS,
+                                savedUri = uri.toString(),
+                                mimeType = meta.mime,
+                                peerName = lastPeerName,
+                            ),
+                        )
+                    }
+
+                    override fun onFileFailed(meta: TransferProtocol.FileMeta, reason: String) {
+                        val uri = currentUri
+                        currentUri = null
+                        uri?.let { store.finish(it, success = false) }
+                    }
+                },
+            )
+        }
+        machine.dispatch(TransferEvent.TRANSFER_DONE)
+        _ui.update {
+            it.copy(
+                phase = TransferPhase.SUCCESS,
+                statusText = "接收完成，文件已保存到 下载/面对面快传",
+                savedUris = saved.map { pair -> pair.first },
+                keepScreenOn = false,
+            )
         }
     }
 
@@ -920,11 +1171,6 @@ class TransferCoordinator(
             devices.forEach { merged[it.id] = it }
             publish()
         }
-        wifiDirectNearby.start { devices ->
-            merged.entries.removeIf { it.value.source == NearbySource.WIFI_DIRECT }
-            devices.forEach { merged[it.id] = it }
-            publish()
-        }
         if (RadioHelper.isBluetoothEnabled(app) && RadioHelper.hasBluetoothLe(app)) {
             startBlePresence()
             bleNearby.startScan { devices ->
@@ -954,10 +1200,6 @@ class TransferCoordinator(
     private fun stopNearbyDiscovery(keepBleAdvertise: Boolean = false) {
         try {
             nsdNearby.stopDiscovery()
-        } catch (_: Exception) {
-        }
-        try {
-            wifiDirectNearby.stop()
         } catch (_: Exception) {
         }
         try {
@@ -1118,6 +1360,9 @@ class TransferCoordinator(
 
     @Synchronized
     private fun cleanupNow() {
+        lanFallbackJob?.cancel()
+        lanFallbackJob = null
+        bleNearby.onNeedHotspotFallback = null
         try {
             nsdNearby.stopAdvertising()
         } catch (_: Exception) {
@@ -1173,8 +1418,15 @@ class TransferCoordinator(
     )
 
     companion object {
+        private const val LAN_WAIT_BEFORE_HOTSPOT_MS = 12_000L
+        private const val WIFI_ENABLE_ACCEPTED_TIMEOUT_MS = 30_000L
+        private const val WIFI_ENABLE_REJECTED_TIMEOUT_MS = 4_000L
+        private const val WIFI_ENABLING_EXTEND_MS = 8_000L
+        private const val WIFI_ENABLE_HARD_CAP_MS = 45_000L
+        private const val WIFI_REQUEST_HINT =
+            "正在请求打开 Wi-Fi。若系统弹出确认框，请点允许；打开成功后会自动继续。"
         private const val WIFI_PANEL_HINT =
-            "Android 10 及以上系统不允许应用自行打开 Wi-Fi。请点下方按钮，在系统面板中打开 Wi-Fi 后返回，传输会自动继续。无需连接任何路由器。"
+            "系统未允许本应用直接打开 Wi-Fi。请点下方按钮，在系统面板中打开 Wi-Fi 后返回，传输会自动继续。无需连接任何路由器。"
         private const val BT_ENABLE_HINT =
             "附近蓝牙发现需要打开蓝牙。应用不会静默开关蓝牙，请点下方按钮允许开启。"
 

@@ -9,16 +9,21 @@ import android.os.Build
 import android.provider.Settings
 
 /**
- * Wi-Fi / Bluetooth enable helpers respecting Android 10+ restrictions.
+ * Wi-Fi / Bluetooth enable helpers.
  *
- * Apps targeting API 29+ cannot silently toggle Wi-Fi via [WifiManager.setWifiEnabled].
- * Bluetooth enable should go through [BluetoothAdapter.ACTION_REQUEST_ENABLE].
+ * [WifiManager.setWifiEnabled] is always invoked when Wi-Fi is off.
+ * Apps targeting API 29+ get `false` and no radio change; the caller must poll
+ * and, if still off, open the system panel. Apps targeting API 28 or lower may
+ * still toggle Wi-Fi, and on recent Android versions a confirmation dialog can
+ * appear — polling covers that wait.
  */
 object RadioHelper {
     enum class WifiEnableResult {
         ALREADY_ON,
-        ENABLED,
-        NEEDS_USER_PANEL,
+        /** setWifiEnabled returned true: already on or enable started / dialog shown. */
+        REQUEST_ACCEPTED,
+        /** setWifiEnabled returned false. Typical for targetSdk 29+. */
+        REQUEST_REJECTED,
         UNAVAILABLE,
     }
 
@@ -28,25 +33,29 @@ object RadioHelper {
         return wifi.isWifiEnabled
     }
 
+    fun isWifiEnabling(context: Context): Boolean {
+        val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            ?: return false
+        return wifi.wifiState == WifiManager.WIFI_STATE_ENABLING
+    }
+
     /**
-     * Best-effort enable: silent on Android 8–9 when still allowed; otherwise ask the user
-     * via [wifiSettingsIntent].
+     * Always call the public API. Do not skip to the settings panel first.
      */
     @Suppress("DEPRECATION")
     fun tryEnableWifi(context: Context): WifiEnableResult {
         val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
             ?: return WifiEnableResult.UNAVAILABLE
         if (wifi.isWifiEnabled) return WifiEnableResult.ALREADY_ON
-        return if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            val ok = try {
-                wifi.isWifiEnabled = true
-                true
-            } catch (_: Exception) {
-                false
-            }
-            if (ok && wifi.isWifiEnabled) WifiEnableResult.ENABLED else WifiEnableResult.NEEDS_USER_PANEL
+        val accepted = try {
+            wifi.setWifiEnabled(true)
+        } catch (_: Exception) {
+            false
+        }
+        return if (accepted || wifi.isWifiEnabled) {
+            WifiEnableResult.REQUEST_ACCEPTED
         } else {
-            WifiEnableResult.NEEDS_USER_PANEL
+            WifiEnableResult.REQUEST_REJECTED
         }
     }
 

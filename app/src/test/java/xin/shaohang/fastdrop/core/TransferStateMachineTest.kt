@@ -81,11 +81,13 @@ class TransferStateMachineTest {
     }
 
     @Test
-    fun permissionDeniedFails() {
+    fun permissionDeniedStaysOnPermissionsForRetry() {
         val machine = TransferStateMachine()
         machine.dispatch(TransferEvent.START_SEND)
         machine.dispatch(TransferEvent.PERMISSIONS_DENIED)
-        assertEquals(TransferPhase.FAILED, machine.state.phase)
+        assertEquals(TransferPhase.PERMISSIONS, machine.state.phase)
+        machine.dispatch(TransferEvent.PERMISSIONS_GRANTED)
+        assertEquals(TransferPhase.PICKING_FILES, machine.state.phase)
     }
 
     @Test

@@ -34,9 +34,9 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -250,7 +250,7 @@ private fun HomeScreen(
     ) {
         Spacer(Modifier.height(12.dp))
         Image(
-            painter = painterResource(R.drawable.ic_launcher_legacy),
+            painter = painterResource(R.drawable.ic_logo),
             contentDescription = stringResource(R.string.app_name),
             modifier = Modifier
                 .size(88.dp)
@@ -345,7 +345,7 @@ private fun HomeScreen(
                 .height(64.dp),
             shape = RoundedCornerShape(18.dp),
         ) {
-            Icon(Icons.Default.QrCodeScanner, contentDescription = null)
+            Icon(Icons.Default.Devices, contentDescription = null)
             Spacer(Modifier.width(12.dp))
             Text(stringResource(R.string.action_receive), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
         }
@@ -548,6 +548,7 @@ private fun SessionScreen(
                     wifiEnabled = state.wifiEnabled,
                     bluetoothEnabled = state.bluetoothEnabled,
                     needsWifiPanel = state.needsWifiPanel,
+                    wifiEnableInProgress = state.wifiEnableInProgress,
                     needsBluetoothEnable = state.needsBluetoothEnable,
                     radioHint = state.radioHint,
                     permissionDenied = state.permissionDenied,
@@ -579,7 +580,10 @@ private fun SessionScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                if (state.needsWifiPanel || !state.wifiEnabled) {
+                if (state.wifiEnableInProgress && !state.wifiEnabled) {
+                    Spacer(Modifier.height(8.dp))
+                    WifiEnablingCard(text = state.radioHint ?: stringResource(R.string.wifi_enabling_body))
+                } else if (state.needsWifiPanel || !state.wifiEnabled) {
                     Spacer(Modifier.height(8.dp))
                     RadioActionCard(
                         text = state.radioHint ?: stringResource(R.string.wifi_off_body),
@@ -864,6 +868,22 @@ private fun NearbyList(
 }
 
 @Composable
+private fun WifiEnablingCard(text: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+        Spacer(Modifier.width(12.dp))
+        Text(text, color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
 private fun RadioActionCard(text: String, action: String, onClick: () -> Unit) {
     Column(
         modifier = Modifier
@@ -886,6 +906,7 @@ private fun PermissionPane(
     wifiEnabled: Boolean,
     bluetoothEnabled: Boolean,
     needsWifiPanel: Boolean,
+    wifiEnableInProgress: Boolean,
     needsBluetoothEnable: Boolean,
     radioHint: String?,
     permissionDenied: Boolean,
@@ -936,7 +957,10 @@ private fun PermissionPane(
             }
             Spacer(Modifier.height(8.dp))
         }
-        if (needsWifiPanel || !wifiEnabled) {
+        if (wifiEnableInProgress && !wifiEnabled) {
+            WifiEnablingCard(text = radioHint ?: stringResource(R.string.wifi_enabling_body))
+            Spacer(Modifier.height(8.dp))
+        } else if (needsWifiPanel || !wifiEnabled) {
             Text(
                 radioHint ?: stringResource(R.string.wifi_off_body),
                 color = MaterialTheme.colorScheme.error,

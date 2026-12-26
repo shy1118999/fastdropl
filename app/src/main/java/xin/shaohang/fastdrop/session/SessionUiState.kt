@@ -39,8 +39,9 @@ data class SessionUiState(
     val displayName: String = "",
     val wifiEnabled: Boolean = true,
     val bluetoothEnabled: Boolean = true,
-    /** True when Android 10+ requires opening the system Wi-Fi panel. */
+    /** True after setWifiEnabled + poll still left Wi-Fi off; UI should offer the system panel. */
     val needsWifiPanel: Boolean = false,
+    val wifiEnableInProgress: Boolean = false,
     /** True when Bluetooth enable intent should be shown. */
     val needsBluetoothEnable: Boolean = false,
     val radioHint: String? = null,
