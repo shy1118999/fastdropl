@@ -1,0 +1,569 @@
+package xin.shaohang.fastdrop.ui
+
+import android.content.Intent
+import android.net.Uri
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.provider.Settings
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import xin.shaohang.fastdrop.R
+import xin.shaohang.fastdrop.core.TransferPhase
+import xin.shaohang.fastdrop.core.TransferRole
+import xin.shaohang.fastdrop.core.formatBytes
+import xin.shaohang.fastdrop.core.formatSpeed
+import xin.shaohang.fastdrop.data.HistoryDirection
+import xin.shaohang.fastdrop.data.HistoryRecord
+import xin.shaohang.fastdrop.data.HistoryStatus
+import xin.shaohang.fastdrop.permission.AppPermissions
+import xin.shaohang.fastdrop.session.AppScreen
+import xin.shaohang.fastdrop.session.SessionUiState
+import xin.shaohang.fastdrop.session.TransferCoordinator
+import xin.shaohang.fastdrop.ui.scanner.QrScanner
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun FastDropRoot(coordinator: TransferCoordinator) {
+    val state by coordinator.ui.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    var pendingRole by remember { mutableStateOf<TransferRole?>(null) }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { result ->
+        val granted = result.values.all { it }
+        coordinator.onPermissionsResult(granted)
+        pendingRole = null
+    }
+
+    val picker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        uris.forEach { uri ->
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            } catch (_: Exception) {
+            }
+        }
+        coordinator.onFilesPicked(uris)
+    }
+
+    LaunchedEffect(state.phase, state.role) {
+        if (state.phase == TransferPhase.PICKING_FILES) {
+            picker.launch(arrayOf("*/*"))
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        coordinator.refreshVpn()
+    }
+
+    when (state.screen) {
+        AppScreen.HOME -> HomeScreen(
+            vpnActive = state.vpnActive,
+            onSend = {
+                pendingRole = TransferRole.SEND
+                coordinator.beginSend()
+            },
+            onReceive = {
+                pendingRole = TransferRole.RECEIVE
+                coordinator.beginReceive()
+            },
+            onHistory = { coordinator.openHistory() },
+        )
+        AppScreen.HISTORY -> HistoryScreen(
+            records = coordinator.history(),
+            onBack = { coordinator.backHome() },
+            onOpen = { record -> openHistoryRecord(context, record) },
+        )
+        AppScreen.SESSION -> SessionScreen(
+            state = state,
+            onCancel = { coordinator.cancel() },
+            onDone = { coordinator.backHome() },
+            onQr = { coordinator.onQrText(it) },
+            onRequestPermissions = {
+                val role = state.role ?: pendingRole
+                val perms = if (role == TransferRole.RECEIVE) {
+                    AppPermissions.receivePermissions()
+                } else {
+                    AppPermissions.sendPermissions()
+                }
+                val missing = AppPermissions.missing(context, perms)
+                if (missing.isEmpty()) {
+                    coordinator.onPermissionsResult(true)
+                } else {
+                    permissionLauncher.launch(missing.toTypedArray())
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun HomeScreen(
+    vpnActive: Boolean,
+    onSend: () -> Unit,
+    onReceive: () -> Unit,
+    onHistory: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .padding(horizontal = 24.dp, vertical = 36.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Spacer(Modifier.height(24.dp))
+        Text(
+            text = stringResource(R.string.app_name),
+            style = MaterialTheme.typography.headlineLarge,
+            fontWeight = FontWeight.Bold,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = stringResource(R.string.home_subtitle),
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        if (vpnActive) {
+            Spacer(Modifier.height(20.dp))
+            VpnBanner()
+        }
+        Spacer(Modifier.weight(1f))
+        Button(
+            onClick = onSend,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(72.dp),
+            shape = RoundedCornerShape(20.dp),
+        ) {
+            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null)
+            Spacer(Modifier.width(12.dp))
+            Text(stringResource(R.string.action_send), fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Spacer(Modifier.height(16.dp))
+        FilledTonalButton(
+            onClick = onReceive,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(72.dp),
+            shape = RoundedCornerShape(20.dp),
+        ) {
+            Icon(Icons.Default.QrCodeScanner, contentDescription = null)
+            Spacer(Modifier.width(12.dp))
+            Text(stringResource(R.string.action_receive), fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Spacer(Modifier.weight(1f))
+        TextButton(onClick = onHistory) {
+            Icon(Icons.Default.History, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(R.string.action_history), fontSize = 16.sp)
+        }
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HistoryScreen(
+    records: List<HistoryRecord>,
+    onBack: () -> Unit,
+    onOpen: (HistoryRecord) -> Unit,
+) {
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(stringResource(R.string.action_history)) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.action_back))
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        if (records.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(stringResource(R.string.history_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                records.forEach { record ->
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpen(record) },
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                    ) {
+                        Column(Modifier.padding(16.dp)) {
+                            Text(record.fileName, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "${directionLabel(record.direction)} · ${statusLabel(record.status)} · ${formatBytes(record.sizeBytes)}",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Text(
+                                text = formatTime(record.timestampMs),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SessionScreen(
+    state: SessionUiState,
+    onCancel: () -> Unit,
+    onDone: () -> Unit,
+    onQr: (String) -> Unit,
+    onRequestPermissions: () -> Unit,
+) {
+    val context = LocalContext.current
+    val wifiManager = remember { context.applicationContext.getSystemService(WifiManager::class.java) }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .padding(20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = if (state.role == TransferRole.SEND) stringResource(R.string.action_send) else stringResource(R.string.action_receive),
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+        )
+        Spacer(Modifier.height(12.dp))
+        if (state.vpnActive) {
+            VpnBanner()
+            Spacer(Modifier.height(12.dp))
+        }
+
+        when (state.phase) {
+            TransferPhase.PERMISSIONS -> {
+                PermissionPane(
+                    role = state.role,
+                    wifiEnabled = wifiManager?.isWifiEnabled != false,
+                    locationNeeded = AppPermissions.needsLocationService(context),
+                    onGrant = onRequestPermissions,
+                    onOpenWifi = {
+                        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            Intent(Settings.Panel.ACTION_WIFI)
+                        } else {
+                            Intent(Settings.ACTION_WIFI_SETTINGS)
+                        }
+                        context.startActivity(intent)
+                    },
+                    onOpenLocation = {
+                        context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                    },
+                )
+            }
+            TransferPhase.PICKING_FILES -> {
+                Text(stringResource(R.string.send_pick_title), style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(8.dp))
+                Text(stringResource(R.string.send_pick_hint), textAlign = TextAlign.Center)
+            }
+            TransferPhase.SCANNING -> {
+                Text(stringResource(R.string.receive_scan_title), style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(8.dp))
+                Text(stringResource(R.string.receive_scan_hint), textAlign = TextAlign.Center)
+                if (state.errorText != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(state.errorText, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
+                }
+                Spacer(Modifier.height(12.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp)),
+                ) {
+                    QrScanner(onQr = onQr)
+                }
+            }
+            TransferPhase.WAITING_PEER -> {
+                Text(stringResource(R.string.send_waiting_title), style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    stringResource(R.string.send_waiting_hint),
+                    textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (state.usedP2pFallback) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(stringResource(R.string.hotspot_fallback), color = MaterialTheme.colorScheme.secondary)
+                }
+                Spacer(Modifier.height(16.dp))
+                state.qrBitmap?.let { bmp ->
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = "传输二维码",
+                        modifier = Modifier
+                            .size(280.dp)
+                            .background(androidx.compose.ui.graphics.Color.White, RoundedCornerShape(12.dp))
+                            .padding(12.dp),
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = stringResource(R.string.files_count, state.pickedFiles.size),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            TransferPhase.PREPARING_LINK, TransferPhase.CONNECTING, TransferPhase.HANDSHAKING -> {
+                Spacer(Modifier.height(48.dp))
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(16.dp))
+                Text(state.statusText, textAlign = TextAlign.Center)
+            }
+            TransferPhase.TRANSFERRING -> {
+                val progress = state.progress
+                Spacer(Modifier.height(24.dp))
+                Text(state.statusText, textAlign = TextAlign.Center, fontWeight = FontWeight.Medium)
+                Spacer(Modifier.height(16.dp))
+                val fraction = if (progress != null && progress.totalSize > 0) {
+                    (progress.totalBytes.toFloat() / progress.totalSize.toFloat()).coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
+                LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(12.dp))
+                if (progress != null) {
+                    Text("${progress.fileIndex + 1} / ${progress.fileCount}  ${progress.fileName}")
+                    Text("${formatBytes(progress.totalBytes)} / ${formatBytes(progress.totalSize)}")
+                    Text(formatSpeed(progress.bytesPerSecond), fontWeight = FontWeight.SemiBold, fontSize = 20.sp)
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    stringResource(R.string.keep_screen_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
+            TransferPhase.SUCCESS -> {
+                Spacer(Modifier.height(32.dp))
+                Text(
+                    if (state.role == TransferRole.SEND) stringResource(R.string.success_send) else stringResource(R.string.success_receive),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(state.statusText, textAlign = TextAlign.Center)
+            }
+            TransferPhase.FAILED, TransferPhase.CANCELLED -> {
+                Spacer(Modifier.height(32.dp))
+                Text(
+                    if (state.phase == TransferPhase.CANCELLED) stringResource(R.string.cancelled_title) else stringResource(R.string.failed_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(state.errorText ?: state.statusText, textAlign = TextAlign.Center)
+            }
+            TransferPhase.IDLE -> Unit
+        }
+
+        Spacer(Modifier.weight(1f))
+        when (state.phase) {
+            TransferPhase.SUCCESS, TransferPhase.FAILED, TransferPhase.CANCELLED -> {
+                Button(
+                    onClick = onDone,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp),
+                ) { Text(stringResource(R.string.action_done)) }
+            }
+            TransferPhase.PERMISSIONS, TransferPhase.PICKING_FILES -> {
+                OutlinedButton(
+                    onClick = onDone,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(stringResource(R.string.action_back)) }
+            }
+            else -> {
+                OutlinedButton(
+                    onClick = onCancel,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                ) { Text(stringResource(R.string.action_cancel)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PermissionPane(
+    role: TransferRole?,
+    wifiEnabled: Boolean,
+    locationNeeded: Boolean,
+    onGrant: () -> Unit,
+    onOpenWifi: () -> Unit,
+    onOpenLocation: () -> Unit,
+) {
+    Column(horizontalAlignment = Alignment.Start, modifier = Modifier.fillMaxWidth()) {
+        Text(stringResource(R.string.permission_title), style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(12.dp))
+        if (role == TransferRole.RECEIVE) {
+            Text("• ${stringResource(R.string.permission_camera)}")
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Text("• ${stringResource(R.string.permission_nearby)}")
+            Text("• ${stringResource(R.string.permission_notification)}")
+        } else {
+            Text("• ${stringResource(R.string.permission_location)}")
+        }
+        if (role == TransferRole.RECEIVE && Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) {
+            Text("• ${stringResource(R.string.permission_storage)}")
+        }
+        Spacer(Modifier.height(16.dp))
+        if (!wifiEnabled) {
+            Text(stringResource(R.string.wifi_off_body), color = MaterialTheme.colorScheme.error)
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = onOpenWifi, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.open_wifi_settings))
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+        if (locationNeeded) {
+            Text(stringResource(R.string.location_off_body), color = MaterialTheme.colorScheme.error)
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = onOpenLocation, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.open_location_settings))
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+        Button(onClick = onGrant, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+            Text(stringResource(R.string.action_grant))
+        }
+    }
+}
+
+@Composable
+private fun VpnBanner() {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            Text(stringResource(R.string.vpn_banner_title), fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(4.dp))
+            Text(stringResource(R.string.vpn_banner_body), style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+private fun directionLabel(direction: HistoryDirection): String =
+    if (direction == HistoryDirection.SENT) "发送" else "接收"
+
+private fun statusLabel(status: HistoryStatus): String = when (status) {
+    HistoryStatus.SUCCESS -> "成功"
+    HistoryStatus.FAILED -> "失败"
+    HistoryStatus.CANCELLED -> "已取消"
+}
+
+private fun formatTime(ms: Long): String {
+    return SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).format(Date(ms))
+}
+
+private fun openHistoryRecord(context: android.content.Context, record: HistoryRecord) {
+    val raw = record.savedUri
+    if (raw.isNullOrBlank()) {
+        Toast.makeText(context, context.getString(R.string.open_failed), Toast.LENGTH_SHORT).show()
+        return
+    }
+    try {
+        val uri = Uri.parse(raw)
+        val viewUri = if (uri.scheme == "file") {
+            val file = File(uri.path ?: "")
+            FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+        } else {
+            uri
+        }
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(viewUri, record.mimeType ?: "*/*")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    } catch (_: Exception) {
+        Toast.makeText(context, context.getString(R.string.open_failed), Toast.LENGTH_SHORT).show()
+    }
+}
