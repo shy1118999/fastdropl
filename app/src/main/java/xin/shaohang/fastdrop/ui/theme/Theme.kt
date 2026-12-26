@@ -1,55 +1,93 @@
 package xin.shaohang.fastdrop.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 
-/** Brand teal / amber — matches launcher icon; avoid dynamic colors so branding stays consistent. */
-private val BrandTeal = Color(0xFF0E7490)
-private val BrandTealDeep = Color(0xFF0B3D4A)
-private val BrandCyan = Color(0xFF67E8F9)
-private val BrandAmber = Color(0xFFF59E0B)
+/** Teal brand aligned with launcher — no amber CTAs, no purple defaults. */
+object Brand {
+    val Teal = Color(0xFF0F766E)
+    val TealBright = Color(0xFF14B8A6)
+    val TealDeep = Color(0xFF134E4A)
+    val Mist = Color(0xFFECFDF8)
+    val Ink = Color(0xFF0F172A)
+    val Slate = Color(0xFF475569)
+    val Cloud = Color(0xFFF1F5F9)
+    val Snow = Color(0xFFFFFFFF)
+    val Danger = Color(0xFFDC2626)
+    val Success = Color(0xFF059669)
+}
 
 private val LightColors = lightColorScheme(
-    primary = BrandTeal,
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFCFFAFE),
-    onPrimaryContainer = Color(0xFF083344),
-    secondary = BrandAmber,
-    onSecondary = Color(0xFF422006),
-    secondaryContainer = Color(0xFFFEF3C7),
-    onSecondaryContainer = Color(0xFF78350F),
-    tertiary = Color(0xFF0F766E),
-    background = Color(0xFFF0FAFB),
-    onBackground = Color(0xFF082027),
-    surface = Color(0xFFF7FCFD),
-    onSurface = Color(0xFF082027),
-    surfaceVariant = Color(0xFFD9F1F4),
-    onSurfaceVariant = Color(0xFF3F5B63),
-    outline = Color(0xFF8AABB3),
-    error = Color(0xFFB42318),
+    primary = Brand.Teal,
+    onPrimary = Brand.Snow,
+    primaryContainer = Color(0xFFCCFBF1),
+    onPrimaryContainer = Color(0xFF134E4A),
+    secondary = Color(0xFF0E7490),
+    onSecondary = Brand.Snow,
+    secondaryContainer = Color(0xFFCFFAFE),
+    onSecondaryContainer = Color(0xFF164E63),
+    tertiary = Color(0xFF0D9488),
+    tertiaryContainer = Color(0xFF99F6E4),
+    onTertiaryContainer = Color(0xFF134E4A),
+    background = Color(0xFFF8FAFC),
+    onBackground = Brand.Ink,
+    surface = Brand.Snow,
+    onSurface = Brand.Ink,
+    surfaceVariant = Brand.Cloud,
+    onSurfaceVariant = Brand.Slate,
+    outline = Color(0xFFCBD5E1),
+    outlineVariant = Color(0xFFE2E8F0),
+    error = Brand.Danger,
+    onError = Brand.Snow,
+    errorContainer = Color(0xFFFEE2E2),
+    onErrorContainer = Color(0xFF7F1D1D),
+    inverseSurface = Brand.Ink,
+    inverseOnSurface = Brand.Cloud,
+    inversePrimary = Brand.TealBright,
 )
 
 private val DarkColors = darkColorScheme(
-    primary = BrandCyan,
-    onPrimary = Color(0xFF083344),
-    primaryContainer = Color(0xFF155E75),
-    onPrimaryContainer = Color(0xFFCFFAFE),
-    secondary = Color(0xFFFBBF24),
-    onSecondary = Color(0xFF422006),
-    secondaryContainer = Color(0xFF92400E),
-    onSecondaryContainer = Color(0xFFFEF3C7),
-    background = BrandTealDeep,
-    onBackground = Color(0xFFE0F2FE),
-    surface = Color(0xFF0A2E36),
-    onSurface = Color(0xFFE0F2FE),
-    surfaceVariant = Color(0xFF134E5A),
-    onSurfaceVariant = Color(0xFFB6D4DB),
-    outline = Color(0xFF6B9099),
-    error = Color(0xFFF97066),
+    primary = Brand.TealBright,
+    onPrimary = Color(0xFF042F2E),
+    primaryContainer = Color(0xFF115E59),
+    onPrimaryContainer = Color(0xFFCCFBF1),
+    secondary = Color(0xFF22D3EE),
+    onSecondary = Color(0xFF083344),
+    secondaryContainer = Color(0xFF155E75),
+    onSecondaryContainer = Color(0xFFCFFAFE),
+    tertiary = Color(0xFF5EEAD4),
+    tertiaryContainer = Color(0xFF0F766E),
+    onTertiaryContainer = Color(0xFFCCFBF1),
+    background = Color(0xFF0B1220),
+    onBackground = Color(0xFFE2E8F0),
+    surface = Color(0xFF111827),
+    onSurface = Color(0xFFE2E8F0),
+    surfaceVariant = Color(0xFF1E293B),
+    onSurfaceVariant = Color(0xFF94A3B8),
+    outline = Color(0xFF475569),
+    outlineVariant = Color(0xFF334155),
+    error = Color(0xFFF87171),
+    onError = Color(0xFF450A0A),
+    errorContainer = Color(0xFF7F1D1D),
+    onErrorContainer = Color(0xFFFEE2E2),
+    inverseSurface = Color(0xFFE2E8F0),
+    inverseOnSurface = Color(0xFF0F172A),
+    inversePrimary = Brand.Teal,
+)
+
+val FastDropShapes = Shapes(
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(28.dp),
 )
 
 @Composable
@@ -59,6 +97,8 @@ fun FastDropTheme(
 ) {
     MaterialTheme(
         colorScheme = if (darkTheme) DarkColors else LightColors,
+        typography = FastDropTypography,
+        shapes = FastDropShapes,
         content = content,
     )
 }

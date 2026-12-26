@@ -198,6 +198,94 @@ class TransferCoordinator(
         }
     }
 
+    /**
+     * Debug-only UI preview for screenshots. No-op outside debug builds.
+     * Invoked via MainActivity intent action [DEBUG_UI_ACTION].
+     */
+    fun debugPreview(phase: TransferPhase, role: TransferRole = TransferRole.SEND) {
+        if (!xin.shaohang.fastdrop.BuildConfig.DEBUG) return
+        stopNearbyDiscovery()
+        val progress = xin.shaohang.fastdrop.core.TransferProgress(
+            fileIndex = 0,
+            fileCount = 2,
+            fileName = "演示照片.jpg",
+            fileBytes = 12_500_000,
+            fileSize = 20_000_000,
+            totalBytes = 18_000_000,
+            totalSize = 40_000_000,
+            bytesPerSecond = 8_500_000.0,
+        )
+        val qr = if (phase == TransferPhase.WAITING_PEER) {
+            QrBitmaps.encode("fastdrop://demo", 512)
+        } else {
+            null
+        }
+        _ui.value = SessionUiState(
+            screen = AppScreen.SESSION,
+            phase = phase,
+            role = role,
+            displayName = displayNameStore.current(),
+            statusText = when (phase) {
+                TransferPhase.TRANSFERRING -> "正在传输"
+                TransferPhase.SUCCESS -> if (role == TransferRole.RECEIVE) "已保存 2 个文件" else "已发送 2 个文件"
+                TransferPhase.CONNECTING -> "正在建立直连…"
+                TransferPhase.WAITING_PEER -> "等待对方连接"
+                TransferPhase.FAILED -> "传输未完成"
+                TransferPhase.CANCELLED -> "已取消"
+                else -> phase.name
+            },
+            errorText = if (phase == TransferPhase.FAILED) {
+                "无法创建临时直连：启动临时热点超时，请关闭系统热点后重试"
+            } else {
+                null
+            },
+            progress = if (phase == TransferPhase.TRANSFERRING) progress else null,
+            qrBitmap = qr,
+            pickedFiles = if (phase == TransferPhase.WAITING_PEER) {
+                listOf(
+                    PickedFile(
+                        uri = Uri.EMPTY,
+                        name = "演示照片.jpg",
+                        size = 20_000_000,
+                        mime = "image/jpeg",
+                    ),
+                )
+            } else {
+                emptyList()
+            },
+            linkTransport = LinkTransport.LAN,
+            peerDisplayName = "敏捷的海豚-08",
+            wifiEnabled = true,
+            bluetoothEnabled = true,
+            nearbyDevices = if (phase == TransferPhase.SCANNING) {
+                listOf(
+                    xin.shaohang.fastdrop.net.NearbyDevice(
+                        id = "demo-lan",
+                        displayName = "敏捷的海豚-08",
+                        source = xin.shaohang.fastdrop.net.NearbySource.LAN_NSD,
+                        payload = xin.shaohang.fastdrop.core.QrPayload(
+                            ssid = "",
+                            passphrase = "",
+                            hostIpv4 = "192.168.1.23",
+                            port = 17890,
+                            token = ByteArray(xin.shaohang.fastdrop.core.QrPayload.TOKEN_BYTES) { 1 },
+                            transport = LinkTransport.LAN,
+                        ),
+                    ),
+                    xin.shaohang.fastdrop.net.NearbyDevice(
+                        id = "demo-ble",
+                        displayName = "飞驰的灯塔-61",
+                        source = xin.shaohang.fastdrop.net.NearbySource.BLUETOOTH_LE,
+                        bleAddress = "00:11:22:33:44:55",
+                        hasSession = true,
+                    ),
+                )
+            } else {
+                emptyList()
+            },
+        )
+    }
+
     fun backHome() {
         if (_ui.value.phase !in TERMINAL_OR_IDLE) {
             cancel()
@@ -1418,6 +1506,8 @@ class TransferCoordinator(
     )
 
     companion object {
+        const val DEBUG_UI_ACTION = "xin.shaohang.fastdrop.DEBUG_UI"
+
         private const val LAN_WAIT_BEFORE_HOTSPOT_MS = 12_000L
         private const val WIFI_ENABLE_ACCEPTED_TIMEOUT_MS = 30_000L
         private const val WIFI_ENABLE_REJECTED_TIMEOUT_MS = 4_000L

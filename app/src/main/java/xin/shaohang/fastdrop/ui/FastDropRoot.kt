@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -14,9 +15,12 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,37 +30,31 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.SdStorage
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -66,16 +64,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import xin.shaohang.fastdrop.R
@@ -96,7 +93,23 @@ import xin.shaohang.fastdrop.permission.AppPermissions
 import xin.shaohang.fastdrop.session.AppScreen
 import xin.shaohang.fastdrop.session.SessionUiState
 import xin.shaohang.fastdrop.session.TransferCoordinator
+import xin.shaohang.fastdrop.ui.components.AppBackdrop
+import xin.shaohang.fastdrop.ui.components.AvatarBadge
+import xin.shaohang.fastdrop.ui.components.EmptyState
+import xin.shaohang.fastdrop.ui.components.HeroPanel
+import xin.shaohang.fastdrop.ui.components.HintText
+import xin.shaohang.fastdrop.ui.components.HomePrimaryTile
+import xin.shaohang.fastdrop.ui.components.PrimaryActionButton
+import xin.shaohang.fastdrop.ui.components.QuietButton
+import xin.shaohang.fastdrop.ui.components.ScreenScaffold
+import xin.shaohang.fastdrop.ui.components.SecondaryActionButton
+import xin.shaohang.fastdrop.ui.components.SecondaryChip
+import xin.shaohang.fastdrop.ui.components.SectionLabel
+import xin.shaohang.fastdrop.ui.components.SoftCard
+import xin.shaohang.fastdrop.ui.components.StatusBanner
+import xin.shaohang.fastdrop.ui.components.TextActionButton
 import xin.shaohang.fastdrop.ui.scanner.QrScanner
+import xin.shaohang.fastdrop.ui.theme.Brand
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -170,6 +183,21 @@ fun FastDropRoot(coordinator: TransferCoordinator) {
         coordinator.refreshVpn()
     }
 
+    BackHandler(enabled = state.screen != AppScreen.HOME) {
+        when (state.screen) {
+            AppScreen.HISTORY -> coordinator.backHome()
+            AppScreen.SESSION -> {
+                when (state.phase) {
+                    TransferPhase.SUCCESS, TransferPhase.FAILED, TransferPhase.CANCELLED,
+                    TransferPhase.PERMISSIONS, TransferPhase.PICKING_FILES,
+                    -> coordinator.backHome()
+                    else -> coordinator.cancel()
+                }
+            }
+            AppScreen.HOME -> Unit
+        }
+    }
+
     when (state.screen) {
         AppScreen.HOME -> HomeScreen(
             vpnActive = state.vpnActive,
@@ -239,181 +267,182 @@ private fun HomeScreen(
 ) {
     var editing by remember { mutableStateOf(false) }
     var draft by remember(displayName) { mutableStateOf(displayName) }
-    val gradient = Brush.verticalGradient(
-        listOf(
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-            MaterialTheme.colorScheme.background,
-            MaterialTheme.colorScheme.background,
-        ),
-    )
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(gradient)
-            .padding(horizontal = 24.dp, vertical = 28.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Spacer(Modifier.height(12.dp))
-        Image(
-            painter = painterResource(R.drawable.ic_logo),
-            contentDescription = stringResource(R.string.app_name),
-            modifier = Modifier
-                .size(88.dp)
-                .clip(RoundedCornerShape(22.dp))
-                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(22.dp)),
-        )
-        Spacer(Modifier.height(16.dp))
-        Text(
-            text = stringResource(R.string.app_name),
-            style = MaterialTheme.typography.headlineLarge,
-            fontWeight = FontWeight.Bold,
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = stringResource(R.string.home_subtitle),
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 8.dp),
-        )
-        Spacer(Modifier.height(18.dp))
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(MaterialTheme.colorScheme.surface)
-                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f), RoundedCornerShape(16.dp))
-                .clickable {
-                    draft = displayName
-                    editing = true
-                }
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-        ) {
-            Box(
+    AppBackdrop {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val viewportHeight = maxHeight
+            Column(
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center,
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState()),
             ) {
-                Text(
-                    displayName.take(1).ifBlank { "快" },
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(viewportHeight)
+                    .padding(horizontal = 22.dp)
+                    .padding(top = 12.dp, bottom = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.ic_logo),
+                    contentDescription = stringResource(R.string.app_name),
+                    modifier = Modifier
+                        .size(84.dp)
+                        .clip(RoundedCornerShape(24.dp)),
                 )
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    stringResource(R.string.display_name_label),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    displayName,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 18.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Icon(
-                Icons.Default.Edit,
-                contentDescription = stringResource(R.string.display_name_edit),
-                tint = MaterialTheme.colorScheme.primary,
-            )
-        }
-        AnimatedVisibility(visible = vpnActive, enter = fadeIn(), exit = fadeOut()) {
-            Column {
                 Spacer(Modifier.height(16.dp))
-                VpnBanner()
+                Text(
+                    text = stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = stringResource(R.string.home_subtitle),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(22.dp))
+                SoftCard(
+                    onClick = {
+                        draft = displayName
+                        editing = true
+                    },
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        AvatarBadge(letter = displayName)
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                stringResource(R.string.display_name_label),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                displayName,
+                                style = MaterialTheme.typography.titleLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Default.Edit,
+                                contentDescription = stringResource(R.string.display_name_edit),
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+                AnimatedVisibility(visible = vpnActive, enter = fadeIn(), exit = fadeOut()) {
+                    Column {
+                        Spacer(Modifier.height(12.dp))
+                        StatusBanner(
+                            title = stringResource(R.string.vpn_banner_title),
+                            body = stringResource(R.string.vpn_banner_body),
+                            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(18.dp))
+                HomePrimaryTile(
+                    title = stringResource(R.string.action_send),
+                    subtitle = stringResource(R.string.action_send_hint),
+                    icon = Icons.AutoMirrored.Filled.Send,
+                    onClick = onSend,
+                )
+                Spacer(Modifier.height(12.dp))
+                HomePrimaryTile(
+                    title = stringResource(R.string.action_receive),
+                    subtitle = stringResource(R.string.action_receive_hint),
+                    icon = Icons.Default.Download,
+                    onClick = onReceive,
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    SecondaryChip(
+                        text = stringResource(R.string.action_open_received_folder_short),
+                        icon = Icons.Default.FolderOpen,
+                        onClick = onOpenReceivedFolder,
+                        modifier = Modifier.weight(1f),
+                    )
+                    SecondaryChip(
+                        text = stringResource(R.string.action_history),
+                        icon = Icons.Default.History,
+                        onClick = onHistory,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
             }
         }
-        Spacer(Modifier.weight(1f))
-        Button(
-            onClick = onSend,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(64.dp),
-            shape = RoundedCornerShape(18.dp),
-        ) {
-            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null)
-            Spacer(Modifier.width(12.dp))
-            Text(stringResource(R.string.action_send), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-        }
-        Spacer(Modifier.height(12.dp))
-        FilledTonalButton(
-            onClick = onReceive,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(64.dp),
-            shape = RoundedCornerShape(18.dp),
-        ) {
-            Icon(Icons.Default.Devices, contentDescription = null)
-            Spacer(Modifier.width(12.dp))
-            Text(stringResource(R.string.action_receive), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-        }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            stringResource(R.string.home_tip),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.weight(0.55f))
-        TextButton(onClick = onOpenReceivedFolder) {
-            Icon(Icons.Default.FolderOpen, contentDescription = null)
-            Spacer(Modifier.width(8.dp))
-            Text(stringResource(R.string.action_open_received_folder), fontSize = 16.sp)
-        }
-        TextButton(onClick = onHistory) {
-            Icon(Icons.Default.History, contentDescription = null)
-            Spacer(Modifier.width(8.dp))
-            Text(stringResource(R.string.action_history), fontSize = 16.sp)
-        }
-        Spacer(Modifier.height(8.dp))
     }
 
     if (editing) {
         AlertDialog(
             onDismissRequest = { editing = false },
-            title = { Text(stringResource(R.string.display_name_edit)) },
+            shape = MaterialTheme.shapes.extraLarge,
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = {
+                Text(
+                    stringResource(R.string.display_name_edit),
+                    style = MaterialTheme.typography.titleLarge,
+                )
+            },
             text = {
                 Column {
-                    Text(
-                        stringResource(R.string.display_name_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(8.dp))
+                    HintText(stringResource(R.string.display_name_hint))
+                    Spacer(Modifier.height(12.dp))
                     OutlinedTextField(
                         value = draft,
                         onValueChange = { draft = it.take(DisplayNameStore.MAX_LEN) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.medium,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                        ),
                     )
                 }
             },
             confirmButton = {
-                TextButton(
+                TextActionButton(
+                    text = stringResource(R.string.action_save),
                     onClick = {
                         onSaveDisplayName(draft)
                         editing = false
                     },
-                ) { Text(stringResource(R.string.action_save)) }
+                    emphasized = true,
+                )
             },
             dismissButton = {
-                TextButton(onClick = { editing = false }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
+                TextActionButton(
+                    text = stringResource(R.string.action_cancel),
+                    onClick = { editing = false },
+                )
             },
         )
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HistoryScreen(
     records: List<HistoryRecord>,
@@ -421,116 +450,151 @@ private fun HistoryScreen(
     onOpen: (HistoryRecord) -> Unit,
     onOpenReceivedFolder: () -> Unit,
 ) {
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.action_history)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.action_back))
-                    }
-                },
-                actions = {
-                    IconButton(onClick = onOpenReceivedFolder) {
-                        Icon(
-                            Icons.Default.FolderOpen,
-                            contentDescription = stringResource(R.string.action_open_received_folder),
-                        )
-                    }
-                },
-            )
+    ScreenScaffold(
+        title = stringResource(R.string.action_history),
+        onBack = onBack,
+        actions = {
+            IconButton(onClick = onOpenReceivedFolder) {
+                Icon(
+                    Icons.Default.FolderOpen,
+                    contentDescription = stringResource(R.string.action_open_received_folder),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
         },
-    ) { padding ->
+    ) {
         if (records.isEmpty()) {
-            Column(
+            EmptyState(
+                icon = Icons.Default.History,
+                title = stringResource(R.string.history_empty),
+                body = stringResource(R.string.history_empty_hint),
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(padding)
-                    .padding(32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Icon(
-                    Icons.Default.History,
-                    contentDescription = null,
-                    modifier = Modifier.size(48.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                )
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    stringResource(R.string.history_empty),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    stringResource(R.string.history_empty_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(Modifier.height(16.dp))
-                OutlinedButton(onClick = onOpenReceivedFolder) {
-                    Icon(Icons.Default.FolderOpen, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.action_open_received_folder))
-                }
-            }
+                    .weight(1f),
+                action = {
+                    SecondaryActionButton(
+                        text = stringResource(R.string.action_open_received_folder),
+                        onClick = onOpenReceivedFolder,
+                        icon = Icons.Default.FolderOpen,
+                    )
+                },
+            )
         } else {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(padding)
-                    .verticalScroll(rememberScrollState())
-                    .padding(16.dp),
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(
-                    stringResource(R.string.received_folder_hint, ReceivedFolder.displayPath()),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OutlinedButton(
+                SoftCard(
                     onClick = onOpenReceivedFolder,
-                    modifier = Modifier.fillMaxWidth(),
+                    tonal = true,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                 ) {
-                    Icon(Icons.Default.FolderOpen, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.action_open_received_folder))
-                }
-                records.forEach { record ->
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onOpen(record) },
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                        shape = RoundedCornerShape(14.dp),
-                    ) {
-                        Column(Modifier.padding(16.dp)) {
-                            Text(record.fileName, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = buildString {
-                                    append(directionLabel(record.direction))
-                                    append(" · ")
-                                    append(statusLabel(record.status))
-                                    append(" · ")
-                                    append(formatBytes(record.sizeBytes))
-                                    record.peerName?.takeIf { it.isNotBlank() }?.let {
-                                        append(" · ")
-                                        append(it)
-                                    }
-                                },
-                                style = MaterialTheme.typography.bodyMedium,
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Default.FolderOpen,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(20.dp),
                             )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = formatTime(record.timestampMs),
+                                stringResource(R.string.action_open_received_folder),
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                stringResource(R.string.received_folder_hint, ReceivedFolder.displayPath()),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
                 }
+                records.forEach { record ->
+                    SoftCard(onClick = { onOpen(record) }, contentPadding = PaddingValues(16.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            val sent = record.direction == HistoryDirection.SENT
+                            val failed = record.status == HistoryStatus.FAILED
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        when {
+                                            failed -> MaterialTheme.colorScheme.errorContainer
+                                            sent -> MaterialTheme.colorScheme.primaryContainer
+                                            else -> MaterialTheme.colorScheme.secondaryContainer
+                                        },
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = if (sent) {
+                                        Icons.AutoMirrored.Filled.Send
+                                    } else {
+                                        Icons.Default.Download
+                                    },
+                                    contentDescription = directionLabel(record.direction),
+                                    tint = when {
+                                        failed -> MaterialTheme.colorScheme.onErrorContainer
+                                        sent -> MaterialTheme.colorScheme.onPrimaryContainer
+                                        else -> MaterialTheme.colorScheme.onSecondaryContainer
+                                    },
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    record.fileName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    buildString {
+                                        append(directionLabel(record.direction))
+                                        append(" · ")
+                                        append(statusLabel(record.status))
+                                        append(" · ")
+                                        append(formatBytes(record.sizeBytes))
+                                        record.peerName?.takeIf { it.isNotBlank() }?.let {
+                                            append(" · ")
+                                            append(it)
+                                        }
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (record.status == HistoryStatus.FAILED) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    formatTime(record.timestampMs),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
             }
         }
     }
@@ -551,307 +615,582 @@ private fun SessionScreen(
     onRequestPermissions: () -> Unit,
 ) {
     val context = LocalContext.current
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .padding(20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+    val title = if (state.role == TransferRole.SEND) {
+        stringResource(R.string.action_send)
+    } else {
+        stringResource(R.string.action_receive)
+    }
+
+    ScreenScaffold(
+        title = title,
+        onBack = {
+            when (state.phase) {
+                TransferPhase.SUCCESS, TransferPhase.FAILED, TransferPhase.CANCELLED,
+                TransferPhase.PERMISSIONS, TransferPhase.PICKING_FILES,
+                -> onDone()
+                else -> onCancel()
+            }
+        },
     ) {
-        Text(
-            text = if (state.role == TransferRole.SEND) {
-                stringResource(R.string.action_send)
-            } else {
-                stringResource(R.string.action_receive)
-            },
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-        )
         if (state.displayName.isNotBlank()) {
-            Spacer(Modifier.height(4.dp))
-            Text(
-                stringResource(R.string.display_name_as, state.displayName),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(99.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AvatarBadge(letter = state.displayName, size = 28.dp)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    stringResource(R.string.display_name_as, state.displayName),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.height(14.dp))
         }
-        Spacer(Modifier.height(12.dp))
         if (state.vpnActive) {
-            VpnBanner()
+            StatusBanner(
+                title = stringResource(R.string.vpn_banner_title),
+                body = stringResource(R.string.vpn_banner_body),
+                containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+            )
             Spacer(Modifier.height(12.dp))
         }
 
-        when (state.phase) {
-            TransferPhase.PERMISSIONS -> {
-                PermissionPane(
-                    role = state.role,
-                    wifiEnabled = state.wifiEnabled,
-                    bluetoothEnabled = state.bluetoothEnabled,
-                    needsWifiPanel = state.needsWifiPanel,
-                    wifiEnableInProgress = state.wifiEnableInProgress,
-                    needsBluetoothEnable = state.needsBluetoothEnable,
-                    radioHint = state.radioHint,
-                    permissionDenied = state.permissionDenied,
-                    permissionDeniedHint = state.permissionDeniedHint,
-                    locationNeeded = AppPermissions.needsLocationService(context),
-                    onGrant = onRequestPermissions,
-                    onOpenWifi = onOpenWifiPanel,
-                    onEnableBluetooth = onEnableBluetooth,
-                    onOpenAppSettings = onOpenAppSettings,
-                    onOpenLocation = {
-                        context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
-                    },
-                )
-            }
-            TransferPhase.PICKING_FILES -> {
-                Spacer(Modifier.height(32.dp))
-                CircularProgressIndicator()
-                Spacer(Modifier.height(16.dp))
-                Text(stringResource(R.string.send_pick_title), style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(8.dp))
-                Text(stringResource(R.string.send_pick_hint), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            TransferPhase.SCANNING -> {
-                Text(stringResource(R.string.nearby_title), style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    stringResource(R.string.nearby_hint),
-                    textAlign = TextAlign.Center,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                if (state.wifiEnableInProgress && !state.wifiEnabled) {
-                    Spacer(Modifier.height(8.dp))
-                    WifiEnablingCard(text = state.radioHint ?: stringResource(R.string.wifi_enabling_body))
-                } else if (state.needsWifiPanel || !state.wifiEnabled) {
-                    Spacer(Modifier.height(8.dp))
-                    RadioActionCard(
-                        text = state.radioHint ?: stringResource(R.string.wifi_off_body),
-                        action = stringResource(R.string.open_wifi_settings),
-                        onClick = onOpenWifiPanel,
+        Box(modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
+            when (state.phase) {
+                TransferPhase.PERMISSIONS -> {
+                    PermissionPane(
+                        role = state.role,
+                        wifiEnabled = state.wifiEnabled,
+                        bluetoothEnabled = state.bluetoothEnabled,
+                        needsWifiPanel = state.needsWifiPanel,
+                        wifiEnableInProgress = state.wifiEnableInProgress,
+                        needsBluetoothEnable = state.needsBluetoothEnable,
+                        radioHint = state.radioHint,
+                        permissionDenied = state.permissionDenied,
+                        permissionDeniedHint = state.permissionDeniedHint,
+                        locationNeeded = AppPermissions.needsLocationService(context),
+                        grantLabel = if (state.permissionDenied) {
+                            stringResource(R.string.action_grant_retry)
+                        } else {
+                            stringResource(R.string.action_grant)
+                        },
+                        onOpenWifi = onOpenWifiPanel,
+                        onEnableBluetooth = onEnableBluetooth,
+                        onOpenAppSettings = onOpenAppSettings,
+                        onOpenLocation = {
+                            context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                        },
+                        onGrant = onRequestPermissions,
+                        onBack = onDone,
                     )
                 }
-                if (state.needsBluetoothEnable || !state.bluetoothEnabled) {
-                    Spacer(Modifier.height(8.dp))
-                    RadioActionCard(
-                        text = stringResource(R.string.bluetooth_off_body),
-                        action = stringResource(R.string.open_bluetooth_enable),
-                        onClick = onEnableBluetooth,
-                    )
+                TransferPhase.PICKING_FILES -> {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        HeroPanel {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(40.dp),
+                                color = MaterialTheme.colorScheme.primary,
+                                strokeWidth = 3.dp,
+                            )
+                            Spacer(Modifier.height(16.dp))
+                            Text(stringResource(R.string.send_pick_title), style = MaterialTheme.typography.titleLarge)
+                            Spacer(Modifier.height(8.dp))
+                            HintText(stringResource(R.string.send_pick_hint), center = true)
+                        }
+                    }
                 }
-                if (state.errorText != null) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(state.errorText, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
-                } else if (state.radioHint != null && state.wifiEnabled && state.bluetoothEnabled) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(state.radioHint, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-                }
-                Spacer(Modifier.height(10.dp))
-                NearbyList(
-                    devices = state.nearbyDevices,
-                    onSelect = onNearby,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(168.dp),
-                )
-                Spacer(Modifier.height(12.dp))
-                Text(stringResource(R.string.receive_scan_title), style = MaterialTheme.typography.titleSmall)
-                Spacer(Modifier.height(6.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
-                ) {
-                    QrScanner(onQr = onQr)
-                }
-            }
-            TransferPhase.WAITING_PEER -> {
-                val modeLabel = state.linkTransport?.labelZh() ?: stringResource(R.string.link_preparing)
-                Text(stringResource(R.string.send_waiting_title), style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    stringResource(R.string.link_mode_label, modeLabel),
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Medium,
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    if (state.linkTransport == LinkTransport.LAN) {
-                        stringResource(R.string.send_waiting_lan_hint)
-                    } else {
-                        stringResource(R.string.send_waiting_hint)
-                    },
-                    textAlign = TextAlign.Center,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (state.usedP2pFallback) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(stringResource(R.string.hotspot_fallback), color = MaterialTheme.colorScheme.secondary)
-                }
-                Spacer(Modifier.height(12.dp))
-                state.qrBitmap?.let { bmp ->
-                    Image(
-                        bitmap = bmp.asImageBitmap(),
-                        contentDescription = "传输二维码",
+                TransferPhase.SCANNING -> {
+                    val receiving = state.role == TransferRole.RECEIVE
+                    Column(
                         modifier = Modifier
-                            .size(232.dp)
-                            .background(androidx.compose.ui.graphics.Color.White, RoundedCornerShape(12.dp))
-                            .padding(12.dp),
-                    )
-                }
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = stringResource(R.string.files_count, state.pickedFiles.size),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (state.canSwitchToHotspot) {
-                    Spacer(Modifier.height(10.dp))
-                    FilledTonalButton(
-                        onClick = onSwitchHotspot,
-                        modifier = Modifier.fillMaxWidth(),
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState()),
                     ) {
-                        Text(stringResource(R.string.action_switch_hotspot))
+                        RadioHints(
+                            wifiEnabled = state.wifiEnabled,
+                            bluetoothEnabled = state.bluetoothEnabled,
+                            needsWifiPanel = state.needsWifiPanel,
+                            wifiEnableInProgress = state.wifiEnableInProgress,
+                            needsBluetoothEnable = state.needsBluetoothEnable,
+                            radioHint = state.radioHint,
+                            errorText = state.errorText,
+                            onOpenWifi = onOpenWifiPanel,
+                            onEnableBluetooth = onEnableBluetooth,
+                        )
+                        if (receiving) {
+                            ScanPanel(onQr = onQr, tall = true)
+                            Spacer(Modifier.height(18.dp))
+                            SectionLabel(stringResource(R.string.nearby_title))
+                            HintText(stringResource(R.string.nearby_hint_receive))
+                            Spacer(Modifier.height(10.dp))
+                            NearbyList(
+                                devices = state.nearbyDevices,
+                                onSelect = onNearby,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        } else {
+                            SectionLabel(stringResource(R.string.nearby_title))
+                            HintText(stringResource(R.string.nearby_hint))
+                            Spacer(Modifier.height(10.dp))
+                            NearbyList(
+                                devices = state.nearbyDevices,
+                                onSelect = onNearby,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(18.dp))
+                            ScanPanel(onQr = onQr, tall = false)
+                        }
+                        Spacer(Modifier.height(8.dp))
                     }
                 }
-            }
-            TransferPhase.PREPARING_LINK, TransferPhase.CONNECTING, TransferPhase.HANDSHAKING -> {
-                Spacer(Modifier.height(40.dp))
-                CircularProgressIndicator()
-                Spacer(Modifier.height(16.dp))
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(16.dp))
-                Text(state.statusText, textAlign = TextAlign.Center)
-                if (state.peerDisplayName != null) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        stringResource(R.string.connecting_peer, state.peerDisplayName),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                TransferPhase.WAITING_PEER -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text(
+                            stringResource(R.string.send_waiting_title),
+                            style = MaterialTheme.typography.titleLarge,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        val modeLabel = state.linkTransport?.labelZh() ?: stringResource(R.string.link_preparing)
+                        Text(
+                            stringResource(R.string.link_mode_label, modeLabel),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(MaterialTheme.colorScheme.primaryContainer)
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        HintText(
+                            if (state.linkTransport == LinkTransport.LAN) {
+                                stringResource(R.string.send_waiting_lan_hint)
+                            } else {
+                                stringResource(R.string.send_waiting_hint)
+                            },
+                            center = true,
+                        )
+                        if (state.usedP2pFallback) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                stringResource(R.string.hotspot_fallback),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.secondary,
+                            )
+                        }
+                        Spacer(Modifier.height(18.dp))
+                        state.qrBitmap?.let { bmp ->
+                            SoftCard(contentPadding = PaddingValues(20.dp)) {
+                                Image(
+                                    bitmap = bmp.asImageBitmap(),
+                                    contentDescription = "传输二维码",
+                                    modifier = Modifier
+                                        .size(236.dp)
+                                        .align(Alignment.CenterHorizontally)
+                                        .background(
+                                            androidx.compose.ui.graphics.Color.White,
+                                            RoundedCornerShape(16.dp),
+                                        )
+                                        .padding(12.dp),
+                                )
+                                Spacer(Modifier.height(12.dp))
+                                Text(
+                                    stringResource(R.string.files_count, state.pickedFiles.size),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        SoftCard(tonal = true, contentPadding = PaddingValues(16.dp)) {
+                            Text(
+                                stringResource(R.string.send_waiting_steps_title),
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            HintText(stringResource(R.string.send_waiting_steps))
+                        }
+                        if (state.canSwitchToHotspot) {
+                            Spacer(Modifier.height(14.dp))
+                            SecondaryActionButton(
+                                text = stringResource(R.string.action_switch_hotspot),
+                                onClick = onSwitchHotspot,
+                            )
+                        }
+                    }
                 }
-            }
-            TransferPhase.TRANSFERRING -> {
-                val progress = state.progress
-                Spacer(Modifier.height(20.dp))
-                Text(state.statusText, textAlign = TextAlign.Center, fontWeight = FontWeight.Medium)
-                Spacer(Modifier.height(16.dp))
-                val fraction = if (progress != null && progress.totalSize > 0) {
-                    (progress.totalBytes.toFloat() / progress.totalSize.toFloat()).coerceIn(0f, 1f)
-                } else {
-                    0f
+                TransferPhase.PREPARING_LINK, TransferPhase.CONNECTING, TransferPhase.HANDSHAKING -> {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        HeroPanel {
+                            Box(
+                                modifier = Modifier.size(84.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(84.dp),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    trackColor = MaterialTheme.colorScheme.primaryContainer,
+                                    strokeWidth = 5.dp,
+                                )
+                                if (state.peerDisplayName != null) {
+                                    AvatarBadge(letter = state.peerDisplayName, size = 44.dp)
+                                }
+                            }
+                            Spacer(Modifier.height(18.dp))
+                            Text(
+                                state.statusText.ifBlank { stringResource(R.string.connecting) },
+                                style = MaterialTheme.typography.titleLarge,
+                                textAlign = TextAlign.Center,
+                            )
+                            if (state.peerDisplayName != null) {
+                                Spacer(Modifier.height(8.dp))
+                                HintText(stringResource(R.string.connecting_peer, state.peerDisplayName), center = true)
+                            }
+                        }
+                    }
                 }
-                LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth().height(10.dp))
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "${(fraction * 100).toInt()}%",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 28.sp,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                Spacer(Modifier.height(8.dp))
-                if (progress != null) {
-                    Text("${progress.fileIndex + 1} / ${progress.fileCount}  ${progress.fileName}", textAlign = TextAlign.Center)
-                    Text("${formatBytes(progress.totalBytes)} / ${formatBytes(progress.totalSize)}")
-                    Text(formatSpeed(progress.bytesPerSecond), fontWeight = FontWeight.SemiBold, fontSize = 20.sp)
-                }
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    stringResource(R.string.keep_screen_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-            }
-            TransferPhase.SUCCESS -> {
-                Spacer(Modifier.height(28.dp))
-                Icon(
-                    Icons.Default.CheckCircle,
-                    contentDescription = null,
-                    modifier = Modifier.size(56.dp),
-                    tint = MaterialTheme.colorScheme.primary,
-                )
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    if (state.role == TransferRole.SEND) {
-                        stringResource(R.string.success_send)
+                TransferPhase.TRANSFERRING -> {
+                    val progress = state.progress
+                    val fraction = if (progress != null && progress.totalSize > 0) {
+                        (progress.totalBytes.toFloat() / progress.totalSize.toFloat()).coerceIn(0f, 1f)
                     } else {
-                        stringResource(R.string.success_receive)
-                    },
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(state.statusText, textAlign = TextAlign.Center)
-                if (state.role == TransferRole.RECEIVE) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        stringResource(R.string.success_receive_folder_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    FilledTonalButton(
-                        onClick = onOpenReceivedFolder,
-                        modifier = Modifier.fillMaxWidth(),
+                        0f
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
                     ) {
-                        Icon(Icons.Default.FolderOpen, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.action_open_received_folder))
+                        HeroPanel {
+                            if (state.peerDisplayName != null) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(99.dp))
+                                        .background(MaterialTheme.colorScheme.primaryContainer)
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    AvatarBadge(letter = state.peerDisplayName, size = 24.dp)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        stringResource(R.string.connecting_peer, state.peerDisplayName),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Spacer(Modifier.height(16.dp))
+                            }
+                            Text(
+                                state.statusText.ifBlank { stringResource(R.string.transferring) },
+                                style = MaterialTheme.typography.titleMedium,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "${(fraction * 100).toInt()}%",
+                                style = MaterialTheme.typography.displaySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            TransferProgressBar(fraction = fraction)
+                            Spacer(Modifier.height(12.dp))
+                            if (progress != null) {
+                                Text(
+                                    formatSpeed(progress.bytesPerSecond),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    "${formatBytes(progress.totalBytes)} / ${formatBytes(progress.totalSize)}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        if (progress != null) {
+                            Spacer(Modifier.height(12.dp))
+                            SoftCard(contentPadding = PaddingValues(16.dp)) {
+                                Text(
+                                    stringResource(R.string.transfer_current_file),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    progress.fileName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        "${progress.fileIndex + 1} / ${progress.fileCount}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Text(
+                                        "${formatBytes(progress.fileBytes)} / ${formatBytes(progress.fileSize)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        HintText(stringResource(R.string.keep_screen_hint), center = true)
                     }
                 }
-            }
-            TransferPhase.FAILED, TransferPhase.CANCELLED -> {
-                Spacer(Modifier.height(24.dp))
-                Text(
-                    if (state.phase == TransferPhase.CANCELLED) {
-                        stringResource(R.string.cancelled_title)
-                    } else {
-                        stringResource(R.string.failed_title)
-                    },
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(state.errorText ?: state.statusText, textAlign = TextAlign.Center)
-                if (state.canSwitchToHotspot) {
-                    Spacer(Modifier.height(16.dp))
-                    FilledTonalButton(
-                        onClick = onSwitchHotspot,
-                        modifier = Modifier.fillMaxWidth(),
+                TransferPhase.SUCCESS -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
                     ) {
-                        Text(stringResource(R.string.action_switch_hotspot))
+                        Spacer(Modifier.height(8.dp))
+                        HeroPanel {
+                            Box(
+                                modifier = Modifier
+                                    .size(72.dp)
+                                    .clip(CircleShape)
+                                    .background(Brand.Success.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Default.CheckCircle,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(40.dp),
+                                    tint = Brand.Success,
+                                )
+                            }
+                            Spacer(Modifier.height(14.dp))
+                            Text(
+                                if (state.role == TransferRole.SEND) {
+                                    stringResource(R.string.success_send)
+                                } else {
+                                    stringResource(R.string.success_receive)
+                                },
+                                style = MaterialTheme.typography.headlineSmall,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            HintText(state.statusText, center = true)
+                            if (state.role == TransferRole.RECEIVE) {
+                                Spacer(Modifier.height(6.dp))
+                                HintText(stringResource(R.string.success_receive_folder_hint), center = true)
+                            }
+                        }
+                        if (state.role == TransferRole.RECEIVE) {
+                            Spacer(Modifier.height(14.dp))
+                            SecondaryActionButton(
+                                text = stringResource(R.string.action_open_received_folder),
+                                onClick = onOpenReceivedFolder,
+                                icon = Icons.Default.FolderOpen,
+                            )
+                        }
                     }
                 }
+                TransferPhase.FAILED, TransferPhase.CANCELLED -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Spacer(Modifier.height(8.dp))
+                        HeroPanel {
+                            val failed = state.phase == TransferPhase.FAILED
+                            Box(
+                                modifier = Modifier
+                                    .size(72.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (failed) {
+                                            MaterialTheme.colorScheme.error.copy(alpha = 0.12f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceVariant
+                                        },
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Default.ErrorOutline,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(36.dp),
+                                    tint = if (failed) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                )
+                            }
+                            Spacer(Modifier.height(14.dp))
+                            Text(
+                                if (state.phase == TransferPhase.CANCELLED) {
+                                    stringResource(R.string.cancelled_title)
+                                } else {
+                                    stringResource(R.string.failed_title)
+                                },
+                                style = MaterialTheme.typography.headlineSmall,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            HintText(
+                                state.errorText?.takeIf { it.isNotBlank() }
+                                    ?: state.statusText.takeIf { it.isNotBlank() && it != state.phase.name }
+                                    ?: stringResource(
+                                        if (state.phase == TransferPhase.CANCELLED) {
+                                            R.string.cancelled_title
+                                        } else {
+                                            R.string.failed_title
+                                        },
+                                    ),
+                                center = true,
+                            )
+                        }
+                        if (state.canSwitchToHotspot) {
+                            Spacer(Modifier.height(14.dp))
+                            SecondaryActionButton(
+                                text = stringResource(R.string.action_switch_hotspot),
+                                onClick = onSwitchHotspot,
+                            )
+                        }
+                    }
+                }
+                TransferPhase.IDLE -> Unit
             }
-            TransferPhase.IDLE -> Unit
         }
 
-        Spacer(Modifier.weight(1f))
-        when (state.phase) {
-            TransferPhase.SUCCESS, TransferPhase.FAILED, TransferPhase.CANCELLED -> {
-                Button(
-                    onClick = onDone,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp),
-                ) { Text(stringResource(R.string.action_done)) }
-            }
-            TransferPhase.PERMISSIONS, TransferPhase.PICKING_FILES -> {
-                OutlinedButton(
-                    onClick = onDone,
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text(stringResource(R.string.action_back)) }
-            }
-            else -> {
-                OutlinedButton(
-                    onClick = onCancel,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                ) { Text(stringResource(R.string.action_cancel)) }
+        if (state.phase != TransferPhase.PERMISSIONS) {
+            Spacer(Modifier.height(12.dp))
+            when (state.phase) {
+                TransferPhase.SUCCESS, TransferPhase.FAILED, TransferPhase.CANCELLED -> {
+                    PrimaryActionButton(text = stringResource(R.string.action_done), onClick = onDone)
+                }
+                TransferPhase.PICKING_FILES -> {
+                    QuietButton(text = stringResource(R.string.action_back), onClick = onDone)
+                }
+                else -> {
+                    QuietButton(
+                        text = stringResource(R.string.action_cancel),
+                        onClick = onCancel,
+                    )
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun RadioHints(
+    wifiEnabled: Boolean,
+    bluetoothEnabled: Boolean,
+    needsWifiPanel: Boolean,
+    wifiEnableInProgress: Boolean,
+    needsBluetoothEnable: Boolean,
+    radioHint: String?,
+    errorText: String?,
+    onOpenWifi: () -> Unit,
+    onEnableBluetooth: () -> Unit,
+) {
+    if (wifiEnableInProgress && !wifiEnabled) {
+        SoftCard(tonal = true, contentPadding = PaddingValues(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    radioHint ?: stringResource(R.string.wifi_enabling_body),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+    } else if (needsWifiPanel || !wifiEnabled) {
+        SoftCard(
+            contentPadding = PaddingValues(14.dp),
+            modifier = Modifier.padding(bottom = 10.dp),
+        ) {
+            Text(
+                stringResource(R.string.wifi_off_title_short),
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Spacer(Modifier.height(4.dp))
+            HintText(radioHint ?: stringResource(R.string.wifi_off_body))
+            Spacer(Modifier.height(12.dp))
+            QuietButton(text = stringResource(R.string.open_wifi_settings), onClick = onOpenWifi)
+        }
+    }
+    if (needsBluetoothEnable || !bluetoothEnabled) {
+        SoftCard(
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.padding(bottom = 10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        stringResource(R.string.bluetooth_off_title),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        stringResource(R.string.bluetooth_off_short),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                TextActionButton(
+                    text = stringResource(R.string.open_bluetooth_enable),
+                    onClick = onEnableBluetooth,
+                    emphasized = true,
+                )
+            }
+        }
+    }
+    if (errorText != null) {
+        Text(
+            errorText,
+            color = MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 8.dp),
+        )
+    } else if (radioHint != null && wifiEnabled && bluetoothEnabled) {
+        HintText(radioHint, center = true, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp))
     }
 }
 
@@ -861,56 +1200,62 @@ private fun NearbyList(
     onSelect: (NearbyDevice) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(10.dp)
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
+    SoftCard(modifier = modifier, contentPadding = PaddingValues(vertical = 4.dp)) {
         if (devices.isEmpty()) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(8.dp),
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                Spacer(Modifier.width(10.dp))
+                CircularProgressIndicator(
+                    modifier = Modifier.size(22.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(Modifier.height(10.dp))
                 Text(
                     stringResource(R.string.nearby_empty),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
                 )
             }
         } else {
-            devices.forEach { device ->
+            devices.forEachIndexed { index, device ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surface)
                         .clickable { onSelect(device) }
-                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
-                        imageVector = when (device.source) {
-                            NearbySource.LAN_NSD -> Icons.Default.Wifi
-                            NearbySource.BLUETOOTH_LE -> Icons.Default.Bluetooth
-                            NearbySource.WIFI_DIRECT -> Icons.Default.Wifi
-                        },
-                        contentDescription = null,
-                        tint = when {
-                            device.source == NearbySource.BLUETOOTH_LE && device.hasSession ->
-                                MaterialTheme.colorScheme.secondary
-                            device.source == NearbySource.LAN_NSD ->
-                                MaterialTheme.colorScheme.primary
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                    Spacer(Modifier.width(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = when (device.source) {
+                                NearbySource.LAN_NSD -> Icons.Default.Wifi
+                                NearbySource.BLUETOOTH_LE -> Icons.Default.Bluetooth
+                                NearbySource.WIFI_DIRECT -> Icons.Default.Wifi
+                            },
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(device.displayName, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            device.displayName,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                         Text(
                             device.subtitle,
                             style = MaterialTheme.typography.bodySmall,
@@ -920,40 +1265,16 @@ private fun NearbyList(
                         )
                     }
                 }
+                if (index != devices.lastIndex) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 66.dp, end = 14.dp)
+                            .height(1.dp)
+                            .background(MaterialTheme.colorScheme.outlineVariant),
+                    )
+                }
             }
-        }
-    }
-}
-
-@Composable
-private fun WifiEnablingCard(text: String) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
-            .padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
-        Spacer(Modifier.width(12.dp))
-        Text(text, color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.bodyMedium)
-    }
-}
-
-@Composable
-private fun RadioActionCard(text: String, action: String, onClick: () -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f))
-            .padding(12.dp),
-    ) {
-        Text(text, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-        Spacer(Modifier.height(8.dp))
-        OutlinedButton(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
-            Text(action)
         }
     }
 }
@@ -970,105 +1291,172 @@ private fun PermissionPane(
     permissionDenied: Boolean,
     permissionDeniedHint: String?,
     locationNeeded: Boolean,
-    onGrant: () -> Unit,
+    grantLabel: String,
     onOpenWifi: () -> Unit,
     onEnableBluetooth: () -> Unit,
     onOpenAppSettings: () -> Unit,
     onOpenLocation: () -> Unit,
+    onGrant: () -> Unit,
+    onBack: () -> Unit,
 ) {
-    Column(
-        horizontalAlignment = Alignment.Start,
+    Column(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                SoftCard(contentPadding = PaddingValues(18.dp)) {
+                    Text(stringResource(R.string.permission_title), style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(6.dp))
+                    HintText(stringResource(R.string.permission_trust))
+                    Spacer(Modifier.height(8.dp))
+                    if (role == TransferRole.RECEIVE) {
+                        PermissionRow(Icons.Default.PhotoCamera, stringResource(R.string.permission_camera))
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        PermissionRow(Icons.Default.Wifi, stringResource(R.string.permission_nearby))
+                        PermissionRow(Icons.Default.Notifications, stringResource(R.string.permission_notification))
+                    } else {
+                        PermissionRow(Icons.Default.LocationOn, stringResource(R.string.permission_location))
+                    }
+                    PermissionRow(Icons.Default.Bluetooth, stringResource(R.string.permission_bluetooth))
+                    if (role == TransferRole.RECEIVE && Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) {
+                        PermissionRow(Icons.Default.SdStorage, stringResource(R.string.permission_storage))
+                    }
+                }
+                if (permissionDenied) {
+                    SoftCard {
+                        StatusBanner(
+                            title = stringResource(R.string.permission_denied_title),
+                            body = permissionDeniedHint ?: stringResource(R.string.permission_denied_body),
+                            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        QuietButton(text = stringResource(R.string.open_app_settings), onClick = onOpenAppSettings)
+                    }
+                }
+                RadioHints(
+                    wifiEnabled = wifiEnabled,
+                    bluetoothEnabled = bluetoothEnabled,
+                    needsWifiPanel = needsWifiPanel,
+                    wifiEnableInProgress = wifiEnableInProgress,
+                    needsBluetoothEnable = needsBluetoothEnable,
+                    radioHint = radioHint,
+                    errorText = null,
+                    onOpenWifi = onOpenWifi,
+                    onEnableBluetooth = onEnableBluetooth,
+                )
+                if (locationNeeded) {
+                    SoftCard {
+                        StatusBanner(
+                            title = stringResource(R.string.location_off_title),
+                            body = stringResource(R.string.location_off_body),
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        QuietButton(text = stringResource(R.string.open_location_settings), onClick = onOpenLocation)
+                    }
+                }
+                SoftCard(tonal = true, contentPadding = PaddingValues(16.dp)) {
+                    HintText(stringResource(R.string.permission_ready_hint))
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        PrimaryActionButton(text = grantLabel, onClick = onGrant)
+        Spacer(Modifier.height(8.dp))
+        QuietButton(text = stringResource(R.string.action_back), onClick = onBack)
+    }
+}
+
+@Composable
+private fun PermissionRow(icon: ImageVector, text: String) {
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .verticalScroll(rememberScrollState()),
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(stringResource(R.string.permission_title), style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(6.dp))
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.primaryContainer),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        Spacer(Modifier.width(12.dp))
         Text(
-            stringResource(R.string.permission_trust),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            text,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
         )
-        Spacer(Modifier.height(12.dp))
-        if (role == TransferRole.RECEIVE) {
-            Text("• ${stringResource(R.string.permission_camera)}")
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            Text("• ${stringResource(R.string.permission_nearby)}")
-            Text("• ${stringResource(R.string.permission_notification)}")
-        } else {
-            Text("• ${stringResource(R.string.permission_location)}")
-        }
-        Text("• ${stringResource(R.string.permission_bluetooth)}")
-        if (role == TransferRole.RECEIVE && Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) {
-            Text("• ${stringResource(R.string.permission_storage)}")
-        }
-        Spacer(Modifier.height(16.dp))
-        if (permissionDenied) {
+    }
+}
+
+@Composable
+private fun ScanPanel(onQr: (String) -> Unit, tall: Boolean) {
+    SectionLabel(stringResource(R.string.receive_scan_title))
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(if (tall) 300.dp else 228.dp)
+            .clip(MaterialTheme.shapes.large)
+            .background(Color(0xFF0B1220)),
+    ) {
+        QrScanner(onQr = onQr, modifier = Modifier.fillMaxSize())
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)),
+                    ),
+                )
+                .padding(top = 32.dp, bottom = 14.dp),
+            contentAlignment = Alignment.Center,
+        ) {
             Text(
-                permissionDeniedHint ?: stringResource(R.string.permission_denied_body),
-                color = MaterialTheme.colorScheme.error,
-            )
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(onClick = onOpenAppSettings, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.open_app_settings))
-            }
-            Spacer(Modifier.height(8.dp))
-        }
-        if (wifiEnableInProgress && !wifiEnabled) {
-            WifiEnablingCard(text = radioHint ?: stringResource(R.string.wifi_enabling_body))
-            Spacer(Modifier.height(8.dp))
-        } else if (needsWifiPanel || !wifiEnabled) {
-            Text(
-                radioHint ?: stringResource(R.string.wifi_off_body),
-                color = MaterialTheme.colorScheme.error,
-            )
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(onClick = onOpenWifi, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.open_wifi_settings))
-            }
-            Spacer(Modifier.height(8.dp))
-        }
-        if (needsBluetoothEnable || !bluetoothEnabled) {
-            Text(stringResource(R.string.bluetooth_off_body), color = MaterialTheme.colorScheme.error)
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(onClick = onEnableBluetooth, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.open_bluetooth_enable))
-            }
-            Spacer(Modifier.height(8.dp))
-        }
-        if (locationNeeded) {
-            Text(stringResource(R.string.location_off_body), color = MaterialTheme.colorScheme.error)
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(onClick = onOpenLocation, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.open_location_settings))
-            }
-            Spacer(Modifier.height(8.dp))
-        }
-        Button(onClick = onGrant, modifier = Modifier.fillMaxWidth().height(52.dp)) {
-            Text(
-                if (permissionDenied) {
-                    stringResource(R.string.action_grant_retry)
-                } else {
-                    stringResource(R.string.action_grant)
-                },
+                stringResource(R.string.receive_scan_hint),
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.White,
             )
         }
     }
 }
 
 @Composable
-private fun VpnBanner() {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+private fun TransferProgressBar(fraction: Float) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(10.dp)
+            .clip(RoundedCornerShape(99.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant),
     ) {
-        Column(Modifier.padding(12.dp)) {
-            Text(stringResource(R.string.vpn_banner_title), fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(4.dp))
-            Text(stringResource(R.string.vpn_banner_body), style = MaterialTheme.typography.bodySmall)
-        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(fraction.coerceIn(0f, 1f))
+                .height(10.dp)
+                .clip(RoundedCornerShape(99.dp))
+                .background(MaterialTheme.colorScheme.primary)
+                .align(Alignment.CenterStart),
+        )
     }
 }
 
