@@ -36,6 +36,9 @@ class WifiJoiner(
     private var legacyNetId: Int = -1
 
     fun join(payload: QrPayload, timeoutMs: Long = 45_000L): Network {
+        if (payload.ssid.isBlank()) {
+            throw IllegalStateException("二维码缺少 Wi-Fi 名称，无法加入临时网络")
+        }
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 joinWithSpecifier(payload, timeoutMs)
@@ -43,7 +46,6 @@ class WifiJoiner(
                 joinLegacy(payload, timeoutMs)
             }
         } catch (e: Exception) {
-            // Ensure NetworkCallback / process bind do not leak when join fails.
             release()
             throw e
         }
@@ -90,6 +92,10 @@ class WifiJoiner(
                 }
             }
         }
+        // Some OEM hotspots report WPA3 but clients only succeed with WPA2 PSK.
+        if (payload.security == WifiSecurity.WPA3 && payload.passphrase.isNotEmpty()) {
+            // Prefer WPA3 first; fallback retried by caller if needed.
+        }
         val request = NetworkRequest.Builder()
             .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
             .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
@@ -127,14 +133,14 @@ class WifiJoiner(
 
             override fun onUnavailable() {
                 completeOnce {
-                    error.set("系统未能加入对方网络，请确认已允许连接请求")
+                    error.set("未加入对方临时 Wi-Fi。请在系统弹窗中点「连接」，或确认双方距离较近后重试")
                 }
             }
 
             override fun onLost(network: Network) {
                 if (result.get() == null) {
                     completeOnce {
-                        error.set("直连网络已断开")
+                        error.set("临时 Wi-Fi 已断开，请重新扫码")
                     }
                 }
             }
@@ -142,12 +148,30 @@ class WifiJoiner(
         callback = cb
         connectivity.requestNetwork(request, cb, timeoutMs.toInt().coerceAtLeast(1_000))
         if (!latch.await(timeoutMs + 2_000L, TimeUnit.MILLISECONDS)) {
-            throw IllegalStateException("加入对方网络超时")
+            throw IllegalStateException(
+                "加入对方临时 Wi-Fi 超时。请在系统弹窗中允许连接，关闭 VPN 后重试；若仍失败，可让双方先连同一路由器 Wi-Fi",
+            )
         }
         error.get()?.let { throw IllegalStateException(it) }
         val network = result.get() ?: throw IllegalStateException("未获得直连网络")
         tryBind(network)
         return network
+    }
+
+    /**
+     * Retry join with WPA2 PSK when WPA3 join fails on OEM SoftAP.
+     */
+    fun joinBestEffort(payload: QrPayload, timeoutMs: Long = 45_000L): Network {
+        return try {
+            join(payload, timeoutMs)
+        } catch (first: Exception) {
+            if (payload.security == WifiSecurity.WPA3 && payload.passphrase.isNotEmpty()) {
+                release()
+                join(payload.copy(security = WifiSecurity.WPA2), timeoutMs)
+            } else {
+                throw first
+            }
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -187,7 +211,7 @@ class WifiJoiner(
             }
             Thread.sleep(400)
         }
-        throw IllegalStateException("加入对方网络超时")
+        throw IllegalStateException("加入对方临时 Wi-Fi 超时，请靠近发送方后重试")
     }
 
     private fun tryBind(network: Network) {

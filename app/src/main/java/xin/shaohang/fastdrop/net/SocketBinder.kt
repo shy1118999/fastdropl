@@ -7,20 +7,25 @@ import java.net.ServerSocket
 import java.net.Socket
 
 object SocketBinder {
-    fun createServer(hostIpv4: String): ServerSocket {
+    /**
+     * @param hostIpv4 bind address; use null or "0.0.0.0" to listen on all interfaces (LAN mode).
+     */
+    fun createServer(hostIpv4: String?): ServerSocket {
         val server = ServerSocket()
         server.reuseAddress = true
-        // Bind explicitly to the hotspot / P2P interface so VPN default routes
-        // cannot steal the listening socket.
-        server.bind(InetSocketAddress(hostIpv4, 0))
+        val bindHost = when {
+            hostIpv4.isNullOrBlank() || hostIpv4 == "0.0.0.0" -> null
+            else -> hostIpv4
+        }
+        if (bindHost == null) {
+            server.bind(InetSocketAddress(0))
+        } else {
+            // Bind explicitly so VPN default routes cannot steal the listening socket.
+            server.bind(InetSocketAddress(bindHost, 0))
+        }
         return server
     }
 
-    /**
-     * Opens a client socket that prefers [network] for VPN bypass.
-     * Uses the network's socket factory when available, and falls back to a
-     * plain socket + [Network.bindSocket] if the factory path fails.
-     */
     fun connect(
         network: Network?,
         host: String,

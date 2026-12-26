@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">面对面快传</string>
-    <string name="home_subtitle">两台手机面对面，扫码即传，无需热点密码</string>
+    <string name="home_subtitle">同一局域网可直连；不在同一网络时用临时 Wi-Fi。也可发现附近设备</string>
     <string name="action_send">发送文件</string>
     <string name="action_receive">接收文件</string>
     <string name="action_history">传输记录</string>
@@ -13,10 +13,17 @@
     <string name="action_grant">授予权限</string>
     <string name="send_pick_title">选择要发送的文件</string>
     <string name="send_pick_hint">支持照片、视频、安装包和任意文件，原文件直传，不做压缩。</string>
-    <string name="send_waiting_title">等待对方扫码连接</string>
-    <string name="send_waiting_hint">请让对方打开「面对面快传」，点「接收文件」扫描此码。无需手动开热点或输入密码。</string>
-    <string name="receive_scan_title">扫描对方二维码</string>
+    <string name="send_waiting_title">等待对方连接</string>
+    <string name="send_waiting_hint">请让对方打开「面对面快传」，点「接收文件」扫描此码。系统会提示加入临时 Wi-Fi，请点允许。</string>
+    <string name="send_waiting_lan_hint">双方已在同一局域网。请让对方在「附近设备」中点选本机，或扫描此码。无需临时热点。</string>
+    <string name="receive_scan_title">或扫描对方二维码</string>
     <string name="receive_scan_hint">将取景框对准发送方屏幕上的二维码</string>
+    <string name="nearby_title">附近设备</string>
+    <string name="nearby_hint">同一 Wi-Fi 下会自动发现对方；也可继续扫码。跨网络时请扫码并用临时 Wi-Fi。</string>
+    <string name="nearby_empty">正在查找附近设备…</string>
+    <string name="link_mode_label">当前通道：%1$s</string>
+    <string name="link_preparing">准备中</string>
+    <string name="action_switch_hotspot">对方不在同一网络？改用临时 Wi-Fi</string>
     <string name="connecting">正在建立直连…</string>
     <string name="handshaking">正在校验会话…</string>
     <string name="transferring">正在传输</string>

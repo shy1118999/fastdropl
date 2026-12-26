@@ -8,7 +8,18 @@ import android.net.Network
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.PowerManager
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import xin.shaohang.fastdrop.core.IncomingSink
+import xin.shaohang.fastdrop.core.LinkTransport
 import xin.shaohang.fastdrop.core.QrPayload
 import xin.shaohang.fastdrop.core.TransferCancelledException
 import xin.shaohang.fastdrop.core.TransferEngine
@@ -26,24 +37,20 @@ import xin.shaohang.fastdrop.data.PickedFile
 import xin.shaohang.fastdrop.data.ReceivedFileStore
 import xin.shaohang.fastdrop.net.DirectLinkController
 import xin.shaohang.fastdrop.net.DirectLinkFactory
+import xin.shaohang.fastdrop.net.HostAddressFinder
+import xin.shaohang.fastdrop.net.NearbyDevice
+import xin.shaohang.fastdrop.net.NearbySource
+import xin.shaohang.fastdrop.net.NsdNearby
 import xin.shaohang.fastdrop.net.SocketBinder
 import xin.shaohang.fastdrop.net.VpnDetector
+import xin.shaohang.fastdrop.net.WifiDirectNearby
 import xin.shaohang.fastdrop.net.WifiJoiner
 import xin.shaohang.fastdrop.service.TransferForegroundService
 import xin.shaohang.fastdrop.ui.qr.QrBitmaps
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class TransferCoordinator(
     private val app: Application,
@@ -52,11 +59,14 @@ class TransferCoordinator(
     private val machine = TransferStateMachine()
     private val historyStore = HistoryStore(app)
     private val connectivity = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    private val nsdNearby = NsdNearby(app)
+    private val wifiDirectNearby = WifiDirectNearby(app)
 
     private val _ui = MutableStateFlow(SessionUiState(vpnActive = VpnDetector.isVpnActive(app)))
     val ui: StateFlow<SessionUiState> = _ui
 
     private val cancelled = AtomicBoolean(false)
+    private val linkGeneration = AtomicInteger(0)
     private var worker: Job? = null
 
     private var linkController: DirectLinkController? = null
@@ -67,6 +77,8 @@ class TransferCoordinator(
     private var wakeLock: PowerManager.WakeLock? = null
     private var sessionToken: ByteArray? = null
     private var pendingPicked: List<PickedFile> = emptyList()
+    private var currentPayload: QrPayload? = null
+    private var forceHotspot = false
 
     fun history(): List<HistoryRecord> = historyStore.list()
 
@@ -75,14 +87,17 @@ class TransferCoordinator(
     }
 
     fun openHistory() {
-        _ui.update { it.copy(screen = AppScreen.HISTORY) }
+        stopNearbyDiscovery()
+        _ui.update { it.copy(screen = AppScreen.HISTORY, nearbyDevices = emptyList()) }
     }
 
     fun backHome() {
         if (_ui.value.phase !in TERMINAL_OR_IDLE) {
             cancel()
         }
+        stopNearbyDiscovery()
         cleanupNow()
+        forceHotspot = false
         machine.dispatch(TransferEvent.RESET)
         _ui.value = SessionUiState(
             vpnActive = VpnDetector.isVpnActive(app),
@@ -91,6 +106,8 @@ class TransferCoordinator(
 
     fun beginSend() {
         cancelled.set(false)
+        forceHotspot = false
+        stopNearbyDiscovery()
         machine.dispatch(TransferEvent.RESET)
         machine.dispatch(TransferEvent.START_SEND)
         _ui.value = SessionUiState(
@@ -105,13 +122,14 @@ class TransferCoordinator(
 
     fun beginReceive() {
         cancelled.set(false)
+        forceHotspot = false
         machine.dispatch(TransferEvent.RESET)
         machine.dispatch(TransferEvent.START_RECEIVE)
         _ui.value = SessionUiState(
             screen = AppScreen.SESSION,
             phase = TransferPhase.PERMISSIONS,
             role = TransferRole.RECEIVE,
-            statusText = "请授予权限后扫描二维码",
+            statusText = "请授予权限后选择附近设备或扫描二维码",
             vpnActive = VpnDetector.isVpnActive(app),
             keepScreenOn = true,
         )
@@ -137,10 +155,11 @@ class TransferCoordinator(
             _ui.update {
                 it.copy(
                     phase = TransferPhase.SCANNING,
-                    statusText = "请扫描对方二维码",
+                    statusText = "可点选附近设备，或扫描对方二维码",
                     errorText = null,
                 )
             }
+            startNearbyDiscovery()
         }
     }
 
@@ -157,12 +176,59 @@ class TransferCoordinator(
             it.copy(
                 phase = TransferPhase.PREPARING_LINK,
                 pickedFiles = picked,
-                statusText = "正在准备临时直连通道…",
+                statusText = if (forceHotspot) "正在准备临时 Wi-Fi 通道…" else "正在准备连接（优先同一局域网）…",
+            )
+        }
+        startForeground()
+        val generation = linkGeneration.incrementAndGet()
+        worker = scope.launch {
+            runSend(picked, preferLan = !forceHotspot, generation = generation)
+        }
+    }
+
+    fun switchToHotspotChannel() {
+        if (_ui.value.role != TransferRole.SEND) return
+        if (_ui.value.phase != TransferPhase.WAITING_PEER && _ui.value.phase != TransferPhase.FAILED) return
+        val picked = pendingPicked
+        if (picked.isEmpty()) return
+        forceHotspot = true
+        val generation = linkGeneration.incrementAndGet()
+        cancelled.set(true)
+        try {
+            clientSocket?.close()
+        } catch (_: Exception) {
+        }
+        try {
+            serverSocket?.close()
+        } catch (_: Exception) {
+        }
+        worker?.cancel()
+        stopNearbyDiscovery()
+        cleanupNow()
+        cancelled.set(false)
+        machine.dispatch(TransferEvent.RESET)
+        machine.dispatch(TransferEvent.START_SEND)
+        machine.dispatch(TransferEvent.PERMISSIONS_GRANTED)
+        machine.dispatch(TransferEvent.FILES_PICKED)
+        _ui.update {
+            it.copy(
+                screen = AppScreen.SESSION,
+                phase = TransferPhase.PREPARING_LINK,
+                role = TransferRole.SEND,
+                pickedFiles = picked,
+                statusText = "正在改用临时 Wi-Fi 通道…",
+                errorText = null,
+                qrBitmap = null,
+                canSwitchToHotspot = false,
+                linkTransport = null,
+                nearbyDevices = emptyList(),
+                keepScreenOn = true,
+                vpnActive = VpnDetector.isVpnActive(app),
             )
         }
         startForeground()
         worker = scope.launch {
-            runSend(picked)
+            runSend(picked, preferLan = false, generation = generation)
         }
     }
 
@@ -174,13 +240,40 @@ class TransferCoordinator(
             _ui.update { it.copy(errorText = "无法识别该二维码，请扫描「面对面快传」发送页上的码") }
             return
         }
+        connectWithPayload(payload, fromNearby = false)
+    }
+
+    fun onNearbySelected(device: NearbyDevice) {
+        if (_ui.value.phase != TransferPhase.SCANNING) return
+        val payload = device.payload
+        if (payload == null) {
+            _ui.update {
+                it.copy(
+                    errorText = "该 Wi-Fi Direct 设备尚未提供连接信息。请改用扫描发送方二维码，或让双方连同一 Wi-Fi 后从「附近设备」选择",
+                )
+            }
+            return
+        }
+        connectWithPayload(payload, fromNearby = true)
+    }
+
+    private fun connectWithPayload(payload: QrPayload, fromNearby: Boolean) {
+        stopNearbyDiscovery()
         machine.dispatch(TransferEvent.QR_SCANNED)
         sessionToken = payload.token
+        currentPayload = payload
+        val status = when {
+            payload.transport == LinkTransport.LAN -> "正在通过同一局域网连接…"
+            fromNearby -> "正在连接附近设备…"
+            else -> "正在加入对方临时 Wi-Fi…"
+        }
         _ui.update {
             it.copy(
                 phase = TransferPhase.CONNECTING,
-                statusText = "正在加入对方直连网络…",
+                statusText = status,
                 errorText = null,
+                linkTransport = payload.transport,
+                nearbyDevices = emptyList(),
             )
         }
         startForeground()
@@ -191,6 +284,7 @@ class TransferCoordinator(
 
     fun cancel() {
         cancelled.set(true)
+        stopNearbyDiscovery()
         try {
             clientSocket?.close()
         } catch (_: Exception) {
@@ -208,22 +302,40 @@ class TransferCoordinator(
                 statusText = "已取消",
                 errorText = null,
                 keepScreenOn = false,
+                canSwitchToHotspot = false,
             )
         }
         cleanupAsync()
     }
 
-    private suspend fun runSend(picked: List<PickedFile>) {
+    private suspend fun runSend(
+        picked: List<PickedFile>,
+        preferLan: Boolean,
+        generation: Int = linkGeneration.get(),
+    ) {
         try {
             acquireLocks()
+            val factory = DirectLinkFactory(app)
             val started = withContext(Dispatchers.IO) {
-                DirectLinkFactory(app).startBestEffort()
+                if (preferLan) {
+                    factory.startLanIfPossible() ?: factory.startHotspotOrP2p()
+                } else {
+                    factory.startHotspotOrP2p()
+                }
             }
             linkController = started.controller
+            val transport = started.info.toTransport()
             val token = QrPayload.randomToken()
             sessionToken = token
+
+            // LAN: listen on all interfaces so peer can reach us; advertise LAN IP in QR/NSD.
+            // Hotspot/P2P: bind to the softap/p2p address so VPN cannot steal the socket.
             val server = withContext(Dispatchers.IO) {
-                SocketBinder.createServer(started.info.hostIpv4)
+                if (transport == LinkTransport.LAN) {
+                    SocketBinder.createServer(null)
+                } else {
+                    SocketBinder.createServer(started.info.hostIpv4)
+                }
             }
             serverSocket = server
             val payload = QrPayload(
@@ -233,21 +345,43 @@ class TransferCoordinator(
                 port = server.localPort,
                 token = token,
                 security = started.info.security,
+                transport = transport,
             )
+            currentPayload = payload
             val qrText = payload.encode()
             val bitmap = QrBitmaps.encode(qrText, 880)
             machine.dispatch(TransferEvent.LINK_READY)
+
+            if (transport == LinkTransport.LAN) {
+                nsdNearby.advertise(payload) { msg ->
+                    _ui.update { state ->
+                        if (state.errorText == null) state.copy(errorText = msg) else state
+                    }
+                }
+            }
+
+            val status = when (transport) {
+                LinkTransport.LAN -> "同一局域网已就绪，等待对方点选本机或扫码…"
+                LinkTransport.HOTSPOT -> "临时 Wi-Fi 已就绪，等待对方扫码连接…"
+                LinkTransport.WIFI_DIRECT -> "Wi-Fi Direct 已就绪，等待对方扫码连接…"
+            }
             _ui.update {
                 it.copy(
                     phase = TransferPhase.WAITING_PEER,
                     qrBitmap = bitmap,
                     qrText = qrText,
                     usedP2pFallback = started.usedFallback,
-                    statusText = "等待对方扫码连接…",
+                    linkTransport = transport,
+                    canSwitchToHotspot = transport == LinkTransport.LAN,
+                    statusText = status,
                     vpnActive = VpnDetector.isVpnActive(app),
+                    errorText = null,
                 )
             }
-            TransferForegroundService.update(app, "等待对方连接")
+            TransferForegroundService.update(
+                app,
+                if (transport == LinkTransport.LAN) "等待局域网对方" else "等待对方连接",
+            )
 
             val socket = withContext(Dispatchers.IO) {
                 server.soTimeout = 0
@@ -255,7 +389,13 @@ class TransferCoordinator(
             }
             clientSocket = socket
             machine.dispatch(TransferEvent.WIFI_CONNECTED)
-            _ui.update { it.copy(phase = TransferPhase.HANDSHAKING, statusText = "对方已连接，正在校验会话…") }
+            _ui.update {
+                it.copy(
+                    phase = TransferPhase.HANDSHAKING,
+                    statusText = "对方已连接，正在校验会话…",
+                    canSwitchToHotspot = false,
+                )
+            }
 
             val outgoing = OutgoingFiles.toOutgoing(app.contentResolver, picked)
             machine.dispatch(TransferEvent.HANDSHAKE_OK)
@@ -287,12 +427,17 @@ class TransferCoordinator(
                     statusText = "发送完成",
                     keepScreenOn = false,
                     qrBitmap = null,
+                    canSwitchToHotspot = false,
                 )
             }
         } catch (e: Exception) {
+            if (generation != linkGeneration.get()) return
             handleFailure(e)
         } finally {
-            cleanupNow()
+            if (generation == linkGeneration.get()) {
+                nsdNearby.stopAdvertising()
+                cleanupNow()
+            }
         }
     }
 
@@ -301,14 +446,38 @@ class TransferCoordinator(
         val store = ReceivedFileStore(app)
         try {
             acquireLocks()
-            val joiner = WifiJoiner(app)
-            wifiJoiner = joiner
-            val network: Network = withContext(Dispatchers.IO) {
-                joiner.join(payload)
+            val network: Network? = if (payload.transport.needsWifiJoin()) {
+                _ui.update {
+                    it.copy(statusText = "请在系统弹窗中允许连接临时 Wi-Fi…")
+                }
+                val joiner = WifiJoiner(app)
+                wifiJoiner = joiner
+                withContext(Dispatchers.IO) {
+                    joiner.joinBestEffort(payload, timeoutMs = 40_000L)
+                }.also {
+                    SocketBinder.bindProcess(connectivity, it)
+                }
+            } else {
+                // Same LAN: stay on current Wi-Fi; prefer binding sockets to the Wi-Fi Network
+                // so VPN tunnels do not swallow the TCP connection.
+                HostAddressFinder.findWifiNetwork(app).also { wifiNet ->
+                    if (wifiNet != null) {
+                        SocketBinder.bindProcess(connectivity, wifiNet)
+                    }
+                }
             }
-            SocketBinder.bindProcess(connectivity, network)
+
             machine.dispatch(TransferEvent.WIFI_CONNECTED)
-            _ui.update { it.copy(phase = TransferPhase.HANDSHAKING, statusText = "已加入直连网络，正在连接发送方…") }
+            _ui.update {
+                it.copy(
+                    phase = TransferPhase.HANDSHAKING,
+                    statusText = if (payload.transport == LinkTransport.LAN) {
+                        "正在连接发送方 ${payload.hostIpv4}:${payload.port}…"
+                    } else {
+                        "已加入临时网络，正在连接发送方…"
+                    },
+                )
+            }
 
             val socket = withContext(Dispatchers.IO) {
                 connectWithRetry(network, payload)
@@ -379,35 +548,73 @@ class TransferCoordinator(
                 )
             }
         } catch (e: Exception) {
-            handleFailure(e)
+            handleFailure(e, payload)
         } finally {
             store.abandonAll()
             cleanupNow()
         }
     }
 
-    private fun connectWithRetry(network: Network, payload: QrPayload): Socket {
+    private fun connectWithRetry(network: Network?, payload: QrPayload): Socket {
         var last: Exception? = null
-        repeat(8) { attempt ->
+        val attempts = if (payload.transport == LinkTransport.LAN) 10 else 8
+        repeat(attempts) { attempt ->
             if (cancelled.get()) throw TransferCancelledException()
             try {
-                return SocketBinder.connect(network, payload.hostIpv4, payload.port, 8_000)
+                return SocketBinder.connect(network, payload.hostIpv4, payload.port, 6_000)
             } catch (e: Exception) {
                 last = e
-                Thread.sleep(400L * (attempt + 1))
+                Thread.sleep(350L * (attempt + 1))
             }
         }
-        throw last ?: IllegalStateException("无法连接发送方")
+        val hint = when (payload.transport) {
+            LinkTransport.LAN ->
+                "无法连上发送方 ${payload.hostIpv4}:${payload.port}。请确认双方已连同一 Wi-Fi，关闭 VPN 后重试；若不在同一网络，请让发送方点「改用临时 Wi-Fi」后再扫码"
+            else ->
+                "已加入临时网络但无法连上发送方。请靠近对方、关闭 VPN 后重试，或重新扫码"
+        }
+        throw IllegalStateException(hint, last)
     }
 
-    private fun handleFailure(e: Exception) {
+    private fun startNearbyDiscovery() {
+        val merged = linkedMapOf<String, NearbyDevice>()
+        fun publish() {
+            _ui.update { it.copy(nearbyDevices = merged.values.toList()) }
+        }
+        nsdNearby.startDiscovery { devices ->
+            merged.entries.removeIf { it.value.source == NearbySource.LAN_NSD }
+            devices.forEach { merged[it.id] = it }
+            publish()
+        }
+        wifiDirectNearby.start { devices ->
+            merged.entries.removeIf { it.value.source == NearbySource.WIFI_DIRECT }
+            devices.forEach { merged[it.id] = it }
+            publish()
+        }
+    }
+
+    private fun stopNearbyDiscovery() {
+        try {
+            nsdNearby.stopDiscovery()
+        } catch (_: Exception) {
+        }
+        try {
+            wifiDirectNearby.stop()
+        } catch (_: Exception) {
+        }
+        try {
+            nsdNearby.stopAdvertising()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun handleFailure(e: Exception, payload: QrPayload? = currentPayload) {
         if (
             cancelled.get() ||
             e is TransferCancelledException ||
             e.cause is TransferCancelledException ||
             e is CancellationException
         ) {
-            // cancel() may already have moved UI to CANCELLED; avoid flipping to FAILED.
             if (_ui.value.phase != TransferPhase.CANCELLED) {
                 machine.dispatch(TransferEvent.CANCEL)
                 recordOutcome(HistoryStatus.CANCELLED)
@@ -422,9 +629,9 @@ class TransferCoordinator(
             return
         }
         val vpn = VpnDetector.isVpnActive(app)
-        val base = e.message?.ifBlank { null } ?: "传输失败"
+        val base = humanizeError(e, payload)
         val message = if (vpn) {
-            "$base\n\n当前连接失败，且检测到 VPN 已开启。请把「面对面快传」加入 VPN 绕过/黑名单，或暂时暂停 VPN 后重试。本应用会尽量把传输流量绑定到临时直连网络，但部分 VPN 仍可能拦截。"
+            "$base\n\n检测到 VPN 已开启。请把「面对面快传」加入 VPN 绕过/黑名单，或暂时暂停 VPN 后重试。"
         } else {
             base
         }
@@ -435,6 +642,9 @@ class TransferCoordinator(
             machine.dispatch(TransferEvent.HANDSHAKE_FAILED, message)
         }
         recordOutcome(HistoryStatus.FAILED)
+        val canSwitch = _ui.value.role == TransferRole.SEND &&
+            pendingPicked.isNotEmpty() &&
+            (payload?.transport == LinkTransport.LAN || _ui.value.linkTransport == LinkTransport.LAN)
         _ui.update {
             it.copy(
                 phase = TransferPhase.FAILED,
@@ -442,7 +652,23 @@ class TransferCoordinator(
                 errorText = message,
                 vpnActive = vpn,
                 keepScreenOn = false,
+                canSwitchToHotspot = canSwitch,
             )
+        }
+    }
+
+    private fun humanizeError(e: Exception, payload: QrPayload?): String {
+        val raw = e.message?.ifBlank { null }
+        if (raw != null && raw.any { it.code > 127 }) {
+            // Already a Chinese / user-facing message from lower layers.
+            return raw
+        }
+        return when {
+            payload?.transport == LinkTransport.LAN ->
+                raw ?: "局域网连接失败。请确认双方在同一 Wi-Fi；否则请让发送方改用临时 Wi-Fi 后再扫码"
+            payload?.transport?.needsWifiJoin() == true ->
+                raw ?: "临时 Wi-Fi 连接失败。请允许系统连接弹窗，关闭 VPN 后重试"
+            else -> raw ?: "传输失败"
         }
     }
 
@@ -524,6 +750,10 @@ class TransferCoordinator(
     @Synchronized
     private fun cleanupNow() {
         try {
+            nsdNearby.stopAdvertising()
+        } catch (_: Exception) {
+        }
+        try {
             clientSocket?.close()
         } catch (_: Exception) {
         }
@@ -559,6 +789,7 @@ class TransferCoordinator(
         } catch (_: Exception) {
         }
         sessionToken = null
+        currentPayload = null
     }
 
     companion object {

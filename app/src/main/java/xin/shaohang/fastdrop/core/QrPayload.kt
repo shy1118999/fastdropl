@@ -26,12 +26,15 @@ data class QrPayload(
     val port: Int,
     val token: ByteArray,
     val security: WifiSecurity = WifiSecurity.WPA2,
+    val transport: LinkTransport = LinkTransport.HOTSPOT,
 ) {
     init {
-        require(ssid.isNotBlank()) { "ssid empty" }
         require(port in 1..65535) { "invalid port" }
         require(token.size == TOKEN_BYTES) { "token must be $TOKEN_BYTES bytes" }
         require(isIpv4(hostIpv4)) { "invalid ipv4" }
+        if (transport.needsWifiJoin()) {
+            require(ssid.isNotBlank()) { "ssid empty" }
+        }
     }
 
     fun tokenHex(): String = Bytes.toHex(token)
@@ -42,6 +45,7 @@ data class QrPayload(
             dos.writeByte(MAGIC_0)
             dos.writeByte(MAGIC_1)
             dos.writeByte(VERSION)
+            dos.writeByte(transport.code)
             dos.writeByte(security.code)
             writeUtf8(dos, ssid)
             writeUtf8(dos, passphrase)
@@ -55,6 +59,9 @@ data class QrPayload(
         return PREFIX + encoded
     }
 
+    /** Compact payload used in NSD TXT / nearby lists. */
+    fun encodeNearby(): String = encode()
+
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is QrPayload) return false
@@ -63,6 +70,7 @@ data class QrPayload(
             hostIpv4 == other.hostIpv4 &&
             port == other.port &&
             security == other.security &&
+            transport == other.transport &&
             token.contentEquals(other.token)
     }
 
@@ -72,18 +80,19 @@ data class QrPayload(
         result = 31 * result + hostIpv4.hashCode()
         result = 31 * result + port
         result = 31 * result + security.hashCode()
+        result = 31 * result + transport.hashCode()
         result = 31 * result + token.contentHashCode()
         return result
     }
 
     companion object {
         const val PREFIX = "FD1."
-        const val VERSION = 1
+        /** v2 adds an explicit [LinkTransport] byte after version. */
+        const val VERSION = 2
+        const val VERSION_LEGACY = 1
         const val TOKEN_BYTES = 16
         private const val MAGIC_0 = 'F'.code
         private const val MAGIC_1 = 'D'.code
-        private const val MAX_SSID = 32
-        private const val MAX_PASS = 63
 
         fun randomToken(): ByteArray = Bytes.randomBytes(TOKEN_BYTES)
 
@@ -100,8 +109,20 @@ data class QrPayload(
                 val m1 = dis.readUnsignedByte()
                 require(m0 == MAGIC_0 && m1 == MAGIC_1) { "bad magic" }
                 val version = dis.readUnsignedByte()
-                require(version == VERSION) { "unsupported version" }
-                val security = WifiSecurity.fromCode(dis.readUnsignedByte())
+                val transport: LinkTransport
+                val security: WifiSecurity
+                when (version) {
+                    VERSION -> {
+                        transport = LinkTransport.fromCode(dis.readUnsignedByte())
+                        security = WifiSecurity.fromCode(dis.readUnsignedByte())
+                    }
+                    VERSION_LEGACY -> {
+                        // Legacy payloads had no transport byte; treat as hotspot/direct join.
+                        transport = LinkTransport.HOTSPOT
+                        security = WifiSecurity.fromCode(dis.readUnsignedByte())
+                    }
+                    else -> throw IllegalArgumentException("unsupported version")
+                }
                 val ssid = readUtf8(dis)
                 val passphrase = readUtf8(dis)
                 val ipBytes = ByteArray(4)
@@ -118,6 +139,7 @@ data class QrPayload(
                     port = port,
                     token = token,
                     security = security,
+                    transport = transport,
                 )
             }
         }
@@ -135,6 +157,31 @@ data class QrPayload(
             } else {
                 trimmed
             }
+        }
+
+        /**
+         * SoftAp / WifiSsid.toString() on some OEMs yields `WifiSsid:xx…` hex.
+         * Prefer UTF-8 bytes when available; fall back to quoted / plain forms.
+         */
+        fun normalizeSsid(raw: String?, utf8Bytes: ByteArray? = null): String {
+            if (utf8Bytes != null && utf8Bytes.isNotEmpty()) {
+                val fromBytes = String(utf8Bytes, Charsets.UTF_8).trim()
+                if (fromBytes.isNotBlank() && fromBytes.none { it.code < 32 }) {
+                    return stripQuotes(fromBytes)
+                }
+            }
+            val text = stripQuotes(raw.orEmpty())
+            if (text.startsWith("WifiSsid:", ignoreCase = true)) {
+                val hex = text.substringAfter(':').trim()
+                if (hex.length >= 2 && hex.length % 2 == 0) {
+                    return try {
+                        String(Bytes.fromHex(hex), Charsets.UTF_8)
+                    } catch (_: Exception) {
+                        text
+                    }
+                }
+            }
+            return text
         }
 
         private fun writeUtf8(dos: DataOutputStream, value: String) {
@@ -159,11 +206,5 @@ data class QrPayload(
                 n in 0..255 && part == n.toString()
             }
         }
-
-        @Suppress("unused")
-        private const val SSID_LIMIT = MAX_SSID
-
-        @Suppress("unused")
-        private const val PASS_LIMIT = MAX_PASS
     }
 }

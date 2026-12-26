@@ -12,7 +12,14 @@ class DirectLinkFactory(
         val usedFallback: Boolean,
     )
 
-    fun startBestEffort(): Started {
+    /** Prefer same-LAN TCP when this phone already has a Wi-Fi IPv4. */
+    fun startLanIfPossible(): Started? {
+        val lan = HostAddressFinder.findLanEndpoint(context) ?: return null
+        val controller = LanLinkController(lan.ipv4)
+        return Started(controller, controller.start(), usedFallback = false)
+    }
+
+    fun startHotspotOrP2p(): Started {
         val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
         if (!wifi.isWifiEnabled) {
             throw IllegalStateException("请先打开 Wi-Fi")
@@ -25,7 +32,7 @@ class DirectLinkFactory(
             hotspot.stop()
             val p2p = try {
                 WifiDirectController(context)
-            } catch (p2pInit: Exception) {
+            } catch (_: Exception) {
                 throw IllegalStateException(
                     hotspotError.message ?: "无法创建临时热点",
                     hotspotError,
@@ -43,4 +50,7 @@ class DirectLinkFactory(
             }
         }
     }
+
+    @Deprecated("Use startLanIfPossible / startHotspotOrP2p", ReplaceWith("startHotspotOrP2p()"))
+    fun startBestEffort(): Started = startHotspotOrP2p()
 }

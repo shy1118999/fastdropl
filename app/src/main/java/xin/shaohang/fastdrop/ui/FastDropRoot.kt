@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import xin.shaohang.fastdrop.R
+import xin.shaohang.fastdrop.core.LinkTransport
 import xin.shaohang.fastdrop.core.TransferPhase
 import xin.shaohang.fastdrop.core.TransferRole
 import xin.shaohang.fastdrop.core.formatBytes
@@ -69,6 +70,7 @@ import xin.shaohang.fastdrop.core.formatSpeed
 import xin.shaohang.fastdrop.data.HistoryDirection
 import xin.shaohang.fastdrop.data.HistoryRecord
 import xin.shaohang.fastdrop.data.HistoryStatus
+import xin.shaohang.fastdrop.net.NearbyDevice
 import xin.shaohang.fastdrop.permission.AppPermissions
 import xin.shaohang.fastdrop.session.AppScreen
 import xin.shaohang.fastdrop.session.SessionUiState
@@ -141,6 +143,8 @@ fun FastDropRoot(coordinator: TransferCoordinator) {
             onCancel = { coordinator.cancel() },
             onDone = { coordinator.backHome() },
             onQr = { coordinator.onQrText(it) },
+            onNearby = { coordinator.onNearbySelected(it) },
+            onSwitchHotspot = { coordinator.switchToHotspotChannel() },
             onRequestPermissions = {
                 val role = state.role ?: pendingRole
                 val perms = if (role == TransferRole.RECEIVE) {
@@ -294,6 +298,8 @@ private fun SessionScreen(
     onCancel: () -> Unit,
     onDone: () -> Unit,
     onQr: (String) -> Unit,
+    onNearby: (NearbyDevice) -> Unit,
+    onSwitchHotspot: () -> Unit,
     onRequestPermissions: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -342,14 +348,28 @@ private fun SessionScreen(
                 Text(stringResource(R.string.send_pick_hint), textAlign = TextAlign.Center)
             }
             TransferPhase.SCANNING -> {
-                Text(stringResource(R.string.receive_scan_title), style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(8.dp))
-                Text(stringResource(R.string.receive_scan_hint), textAlign = TextAlign.Center)
+                Text(stringResource(R.string.nearby_title), style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    stringResource(R.string.nearby_hint),
+                    textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 if (state.errorText != null) {
                     Spacer(Modifier.height(8.dp))
                     Text(state.errorText, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
                 }
+                Spacer(Modifier.height(10.dp))
+                NearbyList(
+                    devices = state.nearbyDevices,
+                    onSelect = onNearby,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(140.dp),
+                )
                 Spacer(Modifier.height(12.dp))
+                Text(stringResource(R.string.receive_scan_title), style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(6.dp))
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -360,10 +380,21 @@ private fun SessionScreen(
                 }
             }
             TransferPhase.WAITING_PEER -> {
+                val modeLabel = state.linkTransport?.labelZh() ?: stringResource(R.string.link_preparing)
                 Text(stringResource(R.string.send_waiting_title), style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
                 Text(
-                    stringResource(R.string.send_waiting_hint),
+                    stringResource(R.string.link_mode_label, modeLabel),
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Medium,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    if (state.linkTransport == LinkTransport.LAN) {
+                        stringResource(R.string.send_waiting_lan_hint)
+                    } else {
+                        stringResource(R.string.send_waiting_hint)
+                    },
                     textAlign = TextAlign.Center,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -371,22 +402,31 @@ private fun SessionScreen(
                     Spacer(Modifier.height(6.dp))
                     Text(stringResource(R.string.hotspot_fallback), color = MaterialTheme.colorScheme.secondary)
                 }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(12.dp))
                 state.qrBitmap?.let { bmp ->
                     Image(
                         bitmap = bmp.asImageBitmap(),
                         contentDescription = "传输二维码",
                         modifier = Modifier
-                            .size(280.dp)
+                            .size(240.dp)
                             .background(androidx.compose.ui.graphics.Color.White, RoundedCornerShape(12.dp))
                             .padding(12.dp),
                     )
                 }
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
                 Text(
                     text = stringResource(R.string.files_count, state.pickedFiles.size),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (state.canSwitchToHotspot) {
+                    Spacer(Modifier.height(10.dp))
+                    FilledTonalButton(
+                        onClick = onSwitchHotspot,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.action_switch_hotspot))
+                    }
+                }
             }
             TransferPhase.PREPARING_LINK, TransferPhase.CONNECTING, TransferPhase.HANDSHAKING -> {
                 Spacer(Modifier.height(48.dp))
@@ -430,7 +470,7 @@ private fun SessionScreen(
                 Text(state.statusText, textAlign = TextAlign.Center)
             }
             TransferPhase.FAILED, TransferPhase.CANCELLED -> {
-                Spacer(Modifier.height(32.dp))
+                Spacer(Modifier.height(24.dp))
                 Text(
                     if (state.phase == TransferPhase.CANCELLED) stringResource(R.string.cancelled_title) else stringResource(R.string.failed_title),
                     style = MaterialTheme.typography.headlineSmall,
@@ -438,6 +478,15 @@ private fun SessionScreen(
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(state.errorText ?: state.statusText, textAlign = TextAlign.Center)
+                if (state.canSwitchToHotspot) {
+                    Spacer(Modifier.height(16.dp))
+                    FilledTonalButton(
+                        onClick = onSwitchHotspot,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.action_switch_hotspot))
+                    }
+                }
             }
             TransferPhase.IDLE -> Unit
         }
@@ -464,6 +513,46 @@ private fun SessionScreen(
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                 ) { Text(stringResource(R.string.action_cancel)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NearbyList(
+    devices: List<NearbyDevice>,
+    onSelect: (NearbyDevice) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp))
+            .padding(10.dp)
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (devices.isEmpty()) {
+            Text(
+                stringResource(R.string.nearby_empty),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        } else {
+            devices.forEach { device ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSelect(device) }
+                        .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                ) {
+                    Text(device.displayName, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        device.subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }

@@ -34,7 +34,6 @@ class HotspotController(
         val callback = object : WifiManager.LocalOnlyHotspotCallback() {
             override fun onStarted(reservation: WifiManager.LocalOnlyHotspotReservation) {
                 if (abandoned.get()) {
-                    // Timed out or cancelled while the system was still starting.
                     try {
                         reservation.close()
                     } catch (_: Exception) {
@@ -50,9 +49,7 @@ class HotspotController(
                 latch.countDown()
             }
 
-            override fun onStopped() {
-                // Hotspot torn down by system; coordinator observes later failures via sockets.
-            }
+            override fun onStopped() = Unit
         }
 
         handler.post {
@@ -72,7 +69,7 @@ class HotspotController(
                 } catch (_: Exception) {
                 }
             }
-            throw IllegalStateException("启动临时热点超时")
+            throw IllegalStateException("启动临时热点超时，请关闭系统热点后重试")
         }
         if (abandoned.get()) {
             started.get()?.let {
@@ -89,7 +86,7 @@ class HotspotController(
 
         val creds = readCredentials(res)
         val ip = HostAddressFinder.waitForHotspotIpv4()
-            ?: throw IllegalStateException("无法获取热点地址")
+            ?: throw IllegalStateException("无法获取热点地址，请稍后重试")
         return DirectLinkInfo(
             ssid = creds.first,
             passphrase = creds.second,
@@ -114,12 +111,21 @@ class HotspotController(
     ): Triple<String, String, WifiSecurity> {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val cfg: SoftApConfiguration = reservation.softApConfiguration
+            val utf8Bytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                try {
+                    cfg.wifiSsid?.bytes
+                } catch (_: Exception) {
+                    null
+                }
+            } else {
+                null
+            }
             val ssidRaw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 cfg.wifiSsid?.toString() ?: cfg.ssid
             } else {
                 cfg.ssid
             }
-            val ssid = QrPayload.stripQuotes(ssidRaw.orEmpty())
+            val ssid = QrPayload.normalizeSsid(ssidRaw, utf8Bytes)
             val pass = cfg.passphrase.orEmpty()
             val security = when (cfg.securityType) {
                 SoftApConfiguration.SECURITY_TYPE_OPEN -> WifiSecurity.OPEN
@@ -132,7 +138,7 @@ class HotspotController(
         }
         val cfg: WifiConfiguration = reservation.wifiConfiguration
             ?: throw IllegalStateException("无法读取热点配置")
-        val ssid = QrPayload.stripQuotes(cfg.SSID.orEmpty())
+        val ssid = QrPayload.normalizeSsid(cfg.SSID)
         val pass = QrPayload.stripQuotes(cfg.preSharedKey.orEmpty())
         if (ssid.isBlank()) throw IllegalStateException("热点名称为空")
         return Triple(ssid, pass, WifiSecurity.WPA2)

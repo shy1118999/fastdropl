@@ -22,31 +22,27 @@
 
 ## 连接与 VPN 绕过架构
 
-面对面传输不依赖路由器，也不走互联网中继。连接过程如下：
+面对面传输不依赖云端中转。连接策略如下：
 
-1. **发送方作为主机**  
-   用户选择文件后，应用优先调用 `WifiManager.startLocalOnlyHotspot()` 创建仅本地可用的临时热点。若当前系统无法启动 LocalOnlyHotspot，则回退到 `WifiP2pManager.createGroup()` 创建 Wi-Fi Direct 群组。
+1. **同一局域网优先**  
+   若发送方已连上 Wi-Fi 并拿到局域网 IPv4，则直接在本机监听 TCP，通过 NSD/mDNS（`_fastdrop._tcp`）广播自己，并生成「局域网」二维码。接收方点选附近设备或扫码后，**不会**再去连临时热点，而是直接 TCP 连接。
 
-2. **本地传输服务**  
-   主机在热点网卡地址上绑定临时端口，启动受一次性随机会话令牌保护的 TCP 服务。二维码中编码 SSID、密码、主机 IP、端口和会话令牌。
+2. **不在同一网络时用临时 Wi-Fi**  
+   若发送方没有可用局域网，或用户点了「改用临时 Wi-Fi」：优先 `WifiManager.startLocalOnlyHotspot()`；失败则回退 `WifiP2pManager.createGroup()`。二维码携带 SSID/密码/IP/端口/令牌。接收方用 `WifiNetworkSpecifier`（Android 10+）加入后再 TCP 传输。
 
-3. **接收方作为加入方**  
-   接收方扫描二维码后：
-   - Android 10 及以上：使用 `WifiNetworkSpecifier` + `ConnectivityManager.requestNetwork()` 自动加入，无需手动配置热点。
-   - Android 8–9：写入临时 Wi-Fi 配置并连接，传输结束后移除该配置。
+3. **附近设备**  
+   - 同一局域网：NSD 发现，点选即可连接（等价于扫码）。  
+   - 跨网络：展示 Wi-Fi Direct 附近设备列表作参考；完整传文件仍以扫码 + 临时 Wi-Fi 为准。
 
 4. **VPN 兼容（含 FlClash 等）**  
-   若手机上运行了 FlClash、Clash、系统 VPN 等，默认路由可能把本地流量送进隧道。本应用会：
-   - 检测当前是否存在 `NetworkCapabilities.TRANSPORT_VPN`
-   - 将客户端套接字绑定到临时直连 `Network`（`network.socketFactory`，必要时再 `network.bindSocket`）
-   - 在传输期间调用 `bindProcessToNetwork()`，让本进程流量尽量走直连网卡
-   - 服务端套接字绑定到热点接口地址，避免误走其他网络
-   - 若连接失败且检测到 VPN，提示将「面对面快传」加入 VPN 的绕过/黑名单，或暂时关闭 VPN 后重试
+   - 检测 `TRANSPORT_VPN`  
+   - 套接字绑定到 Wi-Fi / 临时直连 `Network`  
+   - 失败时给出中文原因，并提示把本应用加入 VPN 绕过名单
 
-   **FlClash / Clash Meta 建议：** 在 VPN 设置中把 `xin.shaohang.fastdrop`（面对面快传）加入「绕过 / Bypass / 不代理应用」列表；若仍失败，先暂停 VPN 完成当面传输后再恢复。
+   **FlClash / Clash Meta 建议：** 把 `xin.shaohang.fastdrop` 加入绕过/黑名单；仍失败则暂时关闭 VPN。
 
 5. **自动清理**  
-   传输完成、失败或取消后，应用会关闭 TCP 服务、释放 `LocalOnlyHotspotReservation` 或 Wi-Fi Direct 群组、注销 `NetworkCallback`、解除进程网络绑定、丢弃未完成的 MediaStore 待写入项，并恢复原来的网络状态。
+   结束/取消后关闭 TCP、热点/P2P、NSD、NetworkCallback，并清理未完成的 MediaStore 写入。
 
 ## 权限说明
 
