@@ -293,9 +293,10 @@ class ReceiveSession(
                     sizeBytes = it.size,
                     direction = Direction.RECEIVED,
                     status = Outcome.SUCCESS,
-                    uri = it.uri.toString(),
+                    uri = it.uri?.toString(),
                     mimeType = it.mime,
                     peerName = peer,
+                    text = it.text,
                 )
             }
             val remaining = offer.count - saved.size

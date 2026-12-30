@@ -13,19 +13,24 @@ import androidx.core.content.FileProvider
 import xin.shaohang.fastdrop.core.FileNames
 import xin.shaohang.fastdrop.core.FileSink
 import xin.shaohang.fastdrop.core.IncomingFile
+import xin.shaohang.fastdrop.core.SharedText
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
 
-data class ReceivedFile(val name: String, val size: Long, val mime: String, val uri: Uri)
+/** A verified item: a saved file with its [uri], or a [text] message that was never written out. */
+data class ReceivedFile(val name: String, val size: Long, val mime: String, val uri: Uri?, val text: String? = null)
 
 const val RECEIVE_FOLDER = "递一下"
 
-/** Writes incoming files to `Download/递一下/`; [saved] lists those that passed verification. */
+/** Writes incoming files to `Download/递一下/`; [saved] lists everything that passed verification. */
 class DownloadSink(private val context: Context) : FileSink {
     val saved = mutableListOf<ReceivedFile>()
 
     override fun create(name: String, mime: String): IncomingFile {
+        if (mime == SharedText.MIME) {
+            return SharedText.incoming { saved += ReceivedFile(name, it.toByteArray().size.toLong(), mime, null, it) }
+        }
         // MediaStore renames files whose extension disagrees with the MIME type,
         // so the extension wins over whatever the sender reported.
         val extension = name.substringAfterLast('.', "").lowercase()

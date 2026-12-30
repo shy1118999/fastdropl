@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Notes
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
@@ -23,6 +24,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,6 +48,7 @@ import xin.shaohang.fastdrop.net.LocalNetworks
 fun HomeScreen(
     displayName: DisplayName,
     onSend: () -> Unit,
+    onSendText: () -> Unit,
     onReceive: () -> Unit,
     onHistory: () -> Unit,
 ) {
@@ -81,6 +84,11 @@ fun HomeScreen(
             }
             FilledTonalButton(onClick = onReceive, modifier = Modifier.fillMaxWidth().height(88.dp), shape = BigShape) {
                 BigLabel(Icons.Default.Download, "接收")
+            }
+            OutlinedButton(onClick = onSendText, modifier = Modifier.fillMaxWidth().height(56.dp), shape = BigShape) {
+                Icon(Icons.AutoMirrored.Filled.Notes, contentDescription = null)
+                Spacer(Modifier.width(10.dp))
+                Text("发送文字", style = MaterialTheme.typography.titleMedium)
             }
         }
         Spacer(Modifier.weight(1f))

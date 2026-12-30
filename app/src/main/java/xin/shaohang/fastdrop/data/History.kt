@@ -20,12 +20,14 @@ data class HistoryRecord(
     val uri: String?,
     val mimeType: String?,
     val peerName: String?,
+    /** The whole message, for text transfers. */
+    val text: String? = null,
     val timestampMs: Long = System.currentTimeMillis(),
     val id: String = UUID.randomUUID().toString(),
 )
 
 /** JSON file, newest first. Field names match 1.x so existing history survives the upgrade. */
-class HistoryStore(private val context: Context) {
+class HistoryStore(context: Context) {
     private val file = File(context.filesDir, "transfer_history.json")
     private val state = MutableStateFlow(load())
     val records: StateFlow<List<HistoryRecord>> = state
@@ -44,12 +46,11 @@ class HistoryStore(private val context: Context) {
         save(state.value)
     }
 
-    /** Received files stay; the app's own copies of shared text go with their records. */
+    /** Received files stay; text messages exist only here, so they go. */
     @Synchronized
     fun clear() {
         state.value = emptyList()
         save(state.value)
-        sharedTextFolder(context).deleteRecursively()
     }
 
     private fun load(): List<HistoryRecord> = runCatching {
@@ -66,6 +67,7 @@ class HistoryStore(private val context: Context) {
                 uri = item.optString("savedUri").ifEmpty { null },
                 mimeType = item.optString("mimeType").ifEmpty { null },
                 peerName = item.optString("peerName").ifEmpty { null },
+                text = item.optString("text").ifEmpty { null },
             )
         }
     }.getOrDefault(emptyList())
@@ -83,7 +85,8 @@ class HistoryStore(private val context: Context) {
                     .put("status", it.status.name)
                     .put("savedUri", it.uri.orEmpty())
                     .put("mimeType", it.mimeType.orEmpty())
-                    .put("peerName", it.peerName.orEmpty()),
+                    .put("peerName", it.peerName.orEmpty())
+                    .put("text", it.text.orEmpty()),
             )
         }
         runCatching {

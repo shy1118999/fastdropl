@@ -8,7 +8,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Notes
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,6 +40,7 @@ fun HistoryScreen(history: HistoryStore, onBack: () -> Unit) {
     val context = LocalContext.current
     val time = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
     var confirmClear by remember { mutableStateOf(false) }
+    var reading by remember { mutableStateOf<String?>(null) }
     BackHandler(onBack = onBack)
 
     Page(title = "传输记录", onBack = onBack) {
@@ -59,7 +62,15 @@ fun HistoryScreen(history: HistoryStore, onBack: () -> Unit) {
                     Outcome.CANCELLED -> " · 已取消"
                 }
                 ListItem(
-                    headlineContent = { Text(record.fileName, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    headlineContent = {
+                        Text(record.text ?: record.fileName, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    },
+                    leadingContent = {
+                        Icon(
+                            if (record.text != null) Icons.AutoMirrored.Filled.Notes else Icons.Default.Description,
+                            contentDescription = if (record.text != null) "文字" else "文件",
+                        )
+                    },
                     supportingContent = {
                         Text(
                             "$direction ${record.peerName ?: "对方"} · ${formatBytes(record.sizeBytes)}$outcome\n" +
@@ -72,18 +83,37 @@ fun HistoryScreen(history: HistoryStore, onBack: () -> Unit) {
                         }
                     },
                     modifier = Modifier.fillMaxWidth().clickable {
-                        record.uri?.let { context.openFile(it, record.mimeType) }
+                        if (record.text != null) {
+                            reading = record.text
+                        } else {
+                            record.uri?.let { context.openFile(it, record.mimeType) }
+                        }
                     },
                 )
             }
         }
     }
 
+    reading?.let { message ->
+        AlertDialog(
+            onDismissRequest = { reading = null },
+            title = { Text("文字内容") },
+            text = { MessageText(message) },
+            confirmButton = {
+                TextButton(onClick = {
+                    context.copyText(message)
+                    reading = null
+                }) { Text("复制") }
+            },
+            dismissButton = { TextButton(onClick = { reading = null }) { Text("关闭") } },
+        )
+    }
+
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
             title = { Text("清空传输记录？") },
-            text = { Text("只清除记录，收到的文件不会删除。") },
+            text = { Text("文字内容会一起删除，收到的文件不会删除。") },
             confirmButton = {
                 TextButton(onClick = {
                     history.clear()

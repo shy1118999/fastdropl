@@ -5,14 +5,26 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import xin.shaohang.fastdrop.core.FileNames
 import xin.shaohang.fastdrop.core.OutgoingFile
+import xin.shaohang.fastdrop.core.SharedText
 import xin.shaohang.fastdrop.core.UnreadableFileException
 
-data class PickedFile(val uri: Uri, val name: String, val size: Long, val mime: String) {
+/** Something to send: a file at [uri], or a [text] message held in memory. */
+data class PickedFile(val uri: Uri?, val name: String, val size: Long, val mime: String, val text: String? = null) {
     fun toOutgoing(resolver: ContentResolver) = OutgoingFile(name, mime, size) {
-        runCatching { resolver.openInputStream(uri) }.getOrNull() ?: throw UnreadableFileException(name)
+        text?.byteInputStream()
+            ?: uri?.let { runCatching { resolver.openInputStream(it) }.getOrNull() }
+            ?: throw UnreadableFileException(name)
     }
 
     companion object {
+        fun text(content: String) = PickedFile(
+            uri = null,
+            name = SharedText.fileName(content),
+            size = content.toByteArray().size.toLong(),
+            mime = if (SharedText.fits(content)) SharedText.MIME else "text/plain",
+            text = content,
+        )
+
         /** Queries and opens each item, so call off the main thread. Unreadable ones are skipped. */
         fun resolve(resolver: ContentResolver, uris: List<Uri>): List<PickedFile> = uris.mapNotNull { uri ->
             runCatching {

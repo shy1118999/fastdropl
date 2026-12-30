@@ -3,6 +3,8 @@ package xin.shaohang.fastdrop.ui
 import android.Manifest
 import android.app.DownloadManager
 import android.bluetooth.BluetoothAdapter
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -132,6 +134,20 @@ fun rememberEnableBluetooth(): () -> Unit {
         runCatching { launcher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) }
             .onFailure { context.openAppSettings() }
     }
+}
+
+fun Context.clipboardText(): String? =
+    getSystemService(ClipboardManager::class.java).primaryClip
+        ?.takeIf { it.itemCount > 0 }
+        ?.getItemAt(0)
+        ?.coerceToText(this)
+        ?.toString()
+        ?.ifEmpty { null }
+
+fun Context.copyText(text: String) {
+    getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("递一下", text))
+    // Android 13 and later confirm a copy themselves.
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) toast("已复制")
 }
 
 fun Context.openFile(uri: String, mime: String?) {

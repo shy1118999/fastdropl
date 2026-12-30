@@ -18,7 +18,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import xin.shaohang.fastdrop.data.PickedFile
-import xin.shaohang.fastdrop.data.saveSharedText
 import xin.shaohang.fastdrop.session.ReceiveSession
 import xin.shaohang.fastdrop.session.SendSession
 import xin.shaohang.fastdrop.session.SessionManager
@@ -29,6 +28,8 @@ fun App(sessions: SessionManager, request: Request?, onRequestConsumed: () -> Un
     val scope = rememberCoroutineScope()
     val session by sessions.session.collectAsStateWithLifecycle()
     var showHistory by rememberSaveable { mutableStateOf(false) }
+    var writing by rememberSaveable { mutableStateOf(false) }
+    var draft by rememberSaveable { mutableStateOf("") }
     val gate = rememberPermissionGate()
 
     /** Replacing a session mid-transfer would lose it. */
@@ -47,11 +48,7 @@ fun App(sessions: SessionManager, request: Request?, onRequestConsumed: () -> Un
     }
 
     fun sendText(content: String) {
-        if (busy()) return
-        scope.launch {
-            val file = withContext(Dispatchers.IO) { runCatching { saveSharedText(context, content) }.getOrNull() }
-            if (file == null) context.toast("无法发送这段文字") else sessions.send(listOf(file))
-        }
+        if (!busy()) sessions.send(listOf(PickedFile.text(content)))
     }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -76,10 +73,12 @@ fun App(sessions: SessionManager, request: Request?, onRequestConsumed: () -> Un
             is Request.Text -> gate(Permissions.send()) { sendText(request.content) }
             Request.PickFiles -> if (!busy()) {
                 showHistory = false
+                writing = false
                 pickFiles()
             }
             Request.Receive -> if (!busy()) {
                 showHistory = false
+                writing = false
                 receive()
             }
         }
@@ -94,10 +93,24 @@ fun App(sessions: SessionManager, request: Request?, onRequestConsumed: () -> Un
         }
         null -> if (showHistory) {
             HistoryScreen(sessions.history) { showHistory = false }
+        } else if (writing) {
+            TextScreen(
+                draft = draft,
+                onDraft = { draft = it },
+                onSend = {
+                    gate(Permissions.send()) {
+                        sendText(draft.trim())
+                        writing = false
+                        draft = ""
+                    }
+                },
+                onBack = { writing = false },
+            )
         } else {
             HomeScreen(
                 displayName = sessions.displayName,
                 onSend = { pickFiles() },
+                onSendText = { writing = true },
                 onReceive = { receive() },
                 onHistory = { showHistory = true },
             )
