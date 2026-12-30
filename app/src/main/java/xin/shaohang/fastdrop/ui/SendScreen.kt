@@ -31,8 +31,12 @@ import xin.shaohang.fastdrop.session.SendState
 @Composable
 fun SendScreen(session: SendSession, onClose: () -> Unit, onRetry: () -> Unit) {
     val state by session.state.collectAsStateWithLifecycle()
-    val summary = "${session.files.size} 个文件 · " +
-        formatBytes(session.files.sumOf { it.size.coerceAtLeast(0) })
+    val message = session.files.singleOrNull()?.text
+    val summary = if (message != null) {
+        "一段文字 · ${message.codePointCount(0, message.length)} 字"
+    } else {
+        "${session.files.size} 个文件 · " + formatBytes(session.files.sumOf { it.size.coerceAtLeast(0) })
+    }
     // Leaving mid-transfer by accident would be costly, so back is ignored then.
     BackHandler { if (state !is SendState.Sending) onClose() }
 

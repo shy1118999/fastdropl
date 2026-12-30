@@ -59,22 +59,33 @@ fun ReceiveScreen(session: ReceiveSession, onClose: () -> Unit, onRetry: () -> U
             }
             is ReceiveState.Receiving -> {
                 KeepScreenOn()
-                TransferProgressView("正在接收 ${current.peer} 的文件", current.progress, onClose)
+                TransferProgressView("正在接收 ${current.peer} 发来的内容", current.progress, onClose)
             }
             is ReceiveState.Done -> {
-                ResultHeader(true, "收到 ${current.files.size} 个文件")
-                LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
-                    items(current.files) { file ->
-                        ListItem(
-                            headlineContent = { Text(file.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                            supportingContent = { Text(formatBytes(file.size)) },
-                            leadingContent = { Icon(Icons.Default.Description, contentDescription = null) },
-                            modifier = Modifier.clickable { context.openFile(file.uri.toString(), file.mime) },
-                        )
+                // A message is always sent on its own.
+                val message = current.files.singleOrNull()?.text
+                if (message != null) {
+                    ResultHeader(true, "收到 ${current.peer} 的文字")
+                    MessageText(message, Modifier.weight(1f, fill = false))
+                    PrimaryButton("复制") { context.copyText(message) }
+                    TextButton(onClick = onClose) { Text("完成") }
+                } else {
+                    ResultHeader(true, "收到 ${current.files.size} 个文件")
+                    LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+                        items(current.files) { file ->
+                            ListItem(
+                                headlineContent = { Text(file.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                                supportingContent = { Text(formatBytes(file.size)) },
+                                leadingContent = { Icon(Icons.Default.Description, contentDescription = null) },
+                                modifier = Modifier.clickable {
+                                    file.uri?.let { context.openFile(it.toString(), file.mime) }
+                                },
+                            )
+                        }
                     }
+                    TextButton(onClick = { context.openReceiveFolder() }) { Text("打开保存目录") }
+                    PrimaryButton("完成", onClose)
                 }
-                TextButton(onClick = { context.openReceiveFolder() }) { Text("打开保存目录") }
-                PrimaryButton("完成", onClose)
             }
             is ReceiveState.Failed -> {
                 ResultHeader(false, "没有接收成功")

@@ -21,6 +21,7 @@ import xin.shaohang.fastdrop.core.Link
 import xin.shaohang.fastdrop.core.PeerCancelledException
 import xin.shaohang.fastdrop.core.Progress
 import xin.shaohang.fastdrop.core.ProgressThrottle
+import xin.shaohang.fastdrop.core.SharedText
 import xin.shaohang.fastdrop.core.Transfer
 import xin.shaohang.fastdrop.data.Direction
 import xin.shaohang.fastdrop.data.HistoryRecord
@@ -289,9 +290,10 @@ class SendSession(
                     sizeBytes = it.size.coerceAtLeast(0),
                     direction = Direction.SENT,
                     status = outcome,
-                    uri = it.uri.toString(),
+                    uri = it.uri?.toString(),
                     mimeType = it.mime,
                     peerName = peer,
+                    text = it.text?.takeIf(SharedText::fits),
                 )
             },
         )
